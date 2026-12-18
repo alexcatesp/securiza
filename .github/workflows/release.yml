@@ -1,0 +1,64 @@
+name: Release
+
+# Publica instaladores para Windows, Linux y macOS al subir una etiqueta vX.Y.Z.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            args: ""
+          - platform: ubuntu-22.04
+            args: ""
+          - platform: macos-latest
+            args: "--target aarch64-apple-darwin"
+          - platform: macos-latest
+            args: "--target x86_64-apple-darwin"
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Dependencias de Linux
+        if: startsWith(matrix.platform, 'ubuntu')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ startsWith(matrix.platform, 'macos') && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: Swatinem/rust-cache@v2
+
+      - run: npm ci
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "Securiza ${{ github.ref_name }}"
+          releaseBody: |
+            Descarga el instalador para tu sistema más abajo (Assets).
+            - **Windows**: `.msi` o `-setup.exe`
+            - **Linux**: `.deb` (recomendado) o `.AppImage`
+            - **macOS**: `.dmg` (aarch64 = Apple Silicon, x64 = Intel)
+
+            Los binarios aún no están firmados: Windows SmartScreen y macOS Gatekeeper mostrarán un aviso.
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}

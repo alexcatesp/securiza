@@ -1,0 +1,21 @@
+[package]
+name = "securiza"
+description = "Securiza: analiza y blinda los puertos de tu PC frente a Internet"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lib]
+name = "securiza_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+securiza-core = { path = "../crates/securiza-core" }
+tauri = { version = "2", features = [] }
+serde.workspace = true
+serde_json.workspace = true
