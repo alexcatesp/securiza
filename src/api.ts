@@ -9,6 +9,7 @@ import type {
   SafetyStatus,
   Snapshot,
   SystemInfo,
+  ThreatStatus,
   UpnpReport,
 } from "./types";
 
@@ -36,6 +37,8 @@ export const api = {
   safetySignal: (token: string, keep: boolean) => call<void>("safety_signal", { token, keep }),
   safetyStatus: (token: string) => call<SafetyStatus>("safety_status", { token }),
   listBackups: () => call<BackupInfo[]>("list_backups"),
+  threatUpdate: (force: boolean) => call<ThreatStatus>("threat_update", { force }),
+  threatDisable: () => call<void>("threat_disable"),
 };
 
 /** Error que devuelve el backend cuando el usuario cancela el diálogo de permisos. */

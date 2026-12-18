@@ -2,8 +2,13 @@
 
 import { api, ELEVATION_CANCELLED } from "./api";
 import { t } from "./i18n";
-import type { Action, BackupInfo, HardenLevel, Snapshot, SystemInfo, UpnpReport } from "./types";
+import type { Action, BackupInfo, HardenLevel, Snapshot, SystemInfo, ThreatStatus, UpnpReport } from "./types";
 import { button, h, icon, modal, toast } from "./ui";
+
+const THREAT_KEY = "securiza.threatIntel";
+/** Cada cuánto se recargan las listas; el backend solo descarga si la caché tiene más de 12 h. */
+const THREAT_INTERVAL = 60 * 60 * 1000;
+let threatTimer: number | undefined;
 
 export type View = "dashboard" | "ports" | "connections" | "router" | "backups" | "help";
 
@@ -17,6 +22,10 @@ export const store = {
   scanning: false,
   busy: false,
   error: null as string | null,
+  /** Reputación de conexiones: activada por el usuario (se recuerda entre sesiones). */
+  threatEnabled: localStorage.getItem(THREAT_KEY) === "1",
+  threat: null as ThreatStatus | null,
+  threatLoading: false,
 };
 
 type Listener = () => void;
@@ -157,4 +166,44 @@ function safetyWindow(token: string, seconds: number) {
     // Margen para que el ayudante termine de restaurar.
     if (Date.now() > deadline + 30_000) finish("reverted");
   }, 1000);
+}
+
+/** Carga (y si hace falta descarga) las listas de reputación y vuelve a escanear. */
+export async function updateThreats(force = false) {
+  if (store.threatLoading) return;
+  store.threatLoading = true;
+  emit();
+  try {
+    store.threat = await api.threatUpdate(force);
+    const failed = store.threat.feeds.filter((f) => f.error);
+    if (force && !failed.length) toast(t("threat.updated"), "ok");
+    if (failed.length && failed.length === store.threat.feeds.length && store.threat.feeds.every((f) => !f.entries)) {
+      toast(t("threat.failed", { msg: failed[0].error ?? "" }), "error");
+    }
+  } catch (e) {
+    toast(t("threat.failed", { msg: String(e) }), "error");
+  } finally {
+    store.threatLoading = false;
+  }
+  await refresh({ silent: true });
+}
+
+export async function setThreatEnabled(on: boolean) {
+  store.threatEnabled = on;
+  localStorage.setItem(THREAT_KEY, on ? "1" : "0");
+  if (threatTimer !== undefined) clearInterval(threatTimer);
+  threatTimer = undefined;
+  if (on) {
+    threatTimer = window.setInterval(() => void updateThreats(), THREAT_INTERVAL);
+    await updateThreats();
+  } else {
+    store.threat = null;
+    await api.threatDisable();
+    await refresh({ silent: true });
+  }
+}
+
+/** Al arrancar: reactiva la reputación si el usuario la dejó activada. */
+export async function initThreats() {
+  if (store.threatEnabled) await setThreatEnabled(true);
 }

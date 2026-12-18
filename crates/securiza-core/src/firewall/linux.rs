@@ -73,6 +73,7 @@ pub fn capabilities() -> Capabilities {
     Capabilities {
         block_port: ok,
         block_program: false,
+        block_remote: false,
         harden: ok,
         isolate: ok,
         restore: ok,
@@ -190,7 +191,10 @@ pub fn execute(action: &Action) -> ActionResult {
         Action::Restore { backup_id } => {
             restore(ufw, backup_id).map(|_| ("Configuración restaurada".into(), None))
         }
-        Action::BlockProgram { .. } | Action::UnblockProgram { .. } => {
+        Action::BlockProgram { .. }
+        | Action::UnblockProgram { .. }
+        | Action::BlockRemote { .. }
+        | Action::UnblockRemote { .. } => {
             Err("ufw no permite bloquear programas concretos".into())
         }
     };

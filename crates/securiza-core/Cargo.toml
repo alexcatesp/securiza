@@ -15,6 +15,7 @@ base64.workspace = true
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 igd-next = "0.18"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+ureq = { version = "2", features = ["native-certs", "tls"] }
 
 [target.'cfg(any(windows, target_os = "linux", target_os = "macos"))'.dependencies]
 netstat2 = "0.11"

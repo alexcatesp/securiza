@@ -1,7 +1,7 @@
 import { t } from "../i18n";
-import { refresh, run, store } from "../store";
+import { refresh, run, setThreatEnabled, store, updateThreats } from "../store";
 import type { Connection } from "../types";
-import { button, confirmDialog, fmtAddr, h, icon } from "../ui";
+import { button, confirmDialog, fmtAddr, formatTime, h, icon } from "../ui";
 
 const ui = { auto: true };
 let timer: number | undefined;
@@ -30,13 +30,92 @@ async function toggleApp(path: string, name: string, blocked: boolean) {
   }
 }
 
+async function toggleRemote(address: string, blocked: boolean) {
+  if (blocked) {
+    await run([{ type: "unblockRemote", address }], t("threat.unblocked", { address }));
+    return;
+  }
+  if (await confirmDialog(t("threat.blockConfirm", { address }), t("threat.blockBody"), t("threat.block"), true)) {
+    await run([{ type: "blockRemote", address }], t("threat.blocked", { address }));
+  }
+}
+
+export function feedName(id: string): string {
+  return t(`threat.feed.${id}`);
+}
+
+/** Tarjeta de reputación: activar/desactivar, estado de las listas y actualización manual. */
+function threatCard(threats: Connection[]): HTMLElement {
+  const st = store.threat;
+  const on = store.threatEnabled;
+  const toggle = button(t(on ? "threat.disable" : "threat.enable"), {
+    kind: on ? "ghost" : "primary",
+    icon: on ? "lock" : "shield",
+    disabled: store.threatLoading,
+    testid: "threat-toggle",
+    onClick: () => void setThreatEnabled(!on),
+  });
+  const ips = new Set(threats.map((c) => c.remoteAddress)).size;
+  return h(
+    "section",
+    { class: `card threat-card ${on && ips ? "threat-alert" : ""}`, "data-testid": "threat-card" },
+    h(
+      "div",
+      { class: "threat-head" },
+      h("h3", { class: `card-title ${on ? (ips ? "" : "ok") : ""}` }, icon(on && ips ? "alert" : "shield"), t("threat.title")),
+      h("span", { class: "spacer" }),
+      on
+        ? button(store.threatLoading ? t("threat.loading") : t("threat.update"), {
+            kind: "ghost",
+            icon: "refresh",
+            disabled: store.threatLoading,
+            testid: "threat-update",
+            onClick: () => void updateThreats(true),
+          })
+        : null,
+      toggle,
+    ),
+    !on
+      ? h("p", { class: "muted small" }, t("threat.intro"))
+      : h(
+          "div",
+          { class: "threat-body" },
+          h(
+            "p",
+            { class: ips ? "threat-verdict bad" : "threat-verdict ok", "data-testid": "threat-verdict" },
+            store.threatLoading && !st ? t("threat.loading") : ips === 1 ? t("threat.found1") : ips ? t("threat.found", { n: ips }) : t("threat.clean"),
+          ),
+          st
+            ? h(
+                "ul",
+                { class: "feeds" },
+                ...st.feeds.map((f) =>
+                  h(
+                    "li",
+                    { class: f.error && !f.entries ? "bad" : "" },
+                    h("strong", null, f.name),
+                    " · ",
+                    t("threat.entries", { n: f.entries.toLocaleString() }),
+                    f.updatedAt ? ` · ${t("threat.updatedAt", { time: formatTime(f.updatedAt, true) })}` : "",
+                    f.error ? h("span", { class: "muted small", title: f.error }, ` · ${t("threat.feedError")}`) : null,
+                  ),
+                ),
+              )
+            : null,
+          h("p", { class: "muted small" }, t("threat.privacy")),
+        ),
+  );
+}
+
 function row(c: Connection, blocked: Set<string>): HTMLElement {
   const path = c.process?.path ?? null;
   const isBlocked = !!path && blocked.has(path.toLowerCase());
   const canBlock = !!path && (store.info?.capabilities.blockProgram ?? false);
+  const threat = c.threat?.length > 0;
+  const canBlockIp = c.remotePublic && (store.info?.capabilities.blockRemote ?? false) && (threat || c.remoteBlocked);
   return h(
     "tr",
-    { class: c.inbound && c.remotePublic ? "risk-row-high" : "" },
+    { class: threat && !c.remoteBlocked ? "risk-row-critical" : c.inbound && c.remotePublic ? "risk-row-high" : "", "data-testid": threat ? "conn-threat" : null },
     h("td", null, h("span", { class: `dir ${c.inbound ? "dir-in" : "dir-out"}` }, icon(c.inbound ? "arrowIn" : "arrowOut"), t(c.inbound ? "conn.in" : "conn.out"))),
     h(
       "td",
@@ -49,11 +128,27 @@ function row(c: Connection, blocked: Set<string>): HTMLElement {
       { class: "mono" },
       h("div", { class: "cell-main" }, fmtAddr(c.remoteAddress, c.remotePort)),
       h("div", { class: "cell-sub" }, h("span", { class: `reach reach-${c.remotePublic ? "internet" : "network"}` }, icon(c.remotePublic ? "globe" : "lan"), t(c.remotePublic ? "conn.public" : "conn.private")), " ← ", `:${c.localPort}`),
+      threat
+        ? h(
+            "div",
+            { class: "cell-sub" },
+            h("span", { class: `chip ${c.remoteBlocked ? "chip-muted" : "risk-critical"}`, title: c.threat.map(feedName).join(", ") }, t(c.remoteBlocked ? "threat.chipBlocked" : "threat.chip")),
+          )
+        : null,
     ),
     h("td", { class: "mono small" }, c.state),
     h(
       "td",
       { class: "cell-action" },
+      canBlockIp
+        ? button(t(c.remoteBlocked ? "threat.unblock" : "threat.block"), {
+            kind: c.remoteBlocked ? "ghost" : "danger",
+            icon: c.remoteBlocked ? "unlock" : "ban",
+            disabled: store.busy,
+            testid: "block-ip",
+            onClick: () => void toggleRemote(c.remoteAddress, c.remoteBlocked),
+          })
+        : null,
       canBlock
         ? button(t(isBlocked ? "conn.unblockApp" : "conn.blockApp"), {
             kind: isBlocked ? "ghost" : "subtle",
@@ -69,7 +164,9 @@ function row(c: Connection, blocked: Set<string>): HTMLElement {
 export function connectionsView(): HTMLElement {
   const snap = store.snap;
   if (!snap) return h("div", { class: "loading" }, h("div", { class: "spinner" }));
-  const conns = snap.connections;
+  // Primero las conexiones con IP en listas de reputación.
+  const conns = [...snap.connections].sort((a, b) => Number(b.threat?.length > 0 && !b.remoteBlocked) - Number(a.threat?.length > 0 && !a.remoteBlocked));
+  const threats = conns.filter((c) => c.threat?.length && !c.remoteBlocked);
   const blocked = blockedPrograms();
 
   stopConnectionsTimer();
@@ -95,6 +192,7 @@ export function connectionsView(): HTMLElement {
   const max = top[0]?.[1].n ?? 1;
 
   const blockedRules = snap.firewall.rules.filter((r) => r.kind === "programOutbound");
+  const blockedIps = snap.firewall.rules.filter((r) => r.kind === "remoteAddress" && r.remote);
 
   return h(
     "div",
@@ -107,6 +205,7 @@ export function connectionsView(): HTMLElement {
       h("span", { class: "spacer" }),
       h("label", { class: "check" }, auto, t("conn.auto")),
     ),
+    threatCard(threats),
     h(
       "div",
       { class: "two-col wide-left" },
@@ -161,6 +260,25 @@ export function connectionsView(): HTMLElement {
                     { class: "rule-item" },
                     h("span", { class: "mono small", title: r.program ?? "" }, (r.program ?? "").split(/[\\/]/).pop() ?? ""),
                     button(t("conn.unblockApp"), { kind: "ghost", icon: "unlock", disabled: store.busy, onClick: () => void run([{ type: "unblockProgram", path: r.program! }]) }),
+                  ),
+                ),
+              ),
+            )
+          : null,
+        blockedIps.length
+          ? h(
+              "section",
+              { class: "card", "data-testid": "blocked-ips" },
+              h("h3", { class: "card-title" }, icon("ban"), t("threat.blockedIps")),
+              h(
+                "ul",
+                { class: "plain" },
+                ...blockedIps.map((r) =>
+                  h(
+                    "li",
+                    { class: "rule-item" },
+                    h("span", { class: "mono small" }, r.remote ?? ""),
+                    button(t("threat.unblock"), { kind: "ghost", icon: "unlock", disabled: store.busy, onClick: () => void toggleRemote(r.remote!, true) }),
                   ),
                 ),
               ),

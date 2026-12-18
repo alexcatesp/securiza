@@ -1,7 +1,7 @@
 import "./styles.css";
 import { api, isTauri } from "./api";
 import { lang, setLang, t } from "./i18n";
-import { emit, refresh, store, subscribe, type View } from "./store";
+import { emit, initThreats, refresh, store, subscribe, type View } from "./store";
 import { button, formatTime, h, icon } from "./ui";
 import { backupsView, helpView } from "./views/backups";
 import { connectionsView, stopConnectionsTimer } from "./views/connections";
@@ -22,6 +22,7 @@ const root = document.getElementById("app")!;
 
 function sidebar(): HTMLElement {
   const exposed = store.snap?.assessment.highRisk ?? 0;
+  const threats = new Set((store.snap?.connections ?? []).filter((c) => c.threat?.length && !c.remoteBlocked).map((c) => c.remoteAddress)).size;
   return h(
     "aside",
     { class: "sidebar" },
@@ -41,6 +42,7 @@ function sidebar(): HTMLElement {
           icon(n.icon),
           h("span", null, t(`nav.${n.id}`)),
           n.id === "ports" && exposed ? h("span", { class: "badge" }, String(exposed)) : null,
+          n.id === "connections" && threats ? h("span", { class: "badge", "data-testid": "threat-badge" }, String(threats)) : null,
         ),
       ),
     ),
@@ -140,6 +142,7 @@ async function boot() {
   }
   emit();
   await refresh();
+  await initThreats();
 }
 
 void boot();

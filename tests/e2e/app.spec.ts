@@ -89,6 +89,38 @@ test("conexiones: resumen y corte de una app", async ({ page }) => {
   await expect(row.getByRole("button", { name: "Permitir app" })).toBeVisible();
 });
 
+test("reputación: desactivada por defecto, detecta y bloquea una IP maliciosa", async ({ page }) => {
+  await page.getByTestId("nav-connections").click();
+  await expect(page.getByTestId("threat-card")).toContainText("No sustituye a un antivirus");
+  await expect(page.getByTestId("conn-threat")).toHaveCount(0);
+
+  await page.getByTestId("threat-toggle").click();
+  await expect(page.getByTestId("threat-verdict")).toContainText("Una IP remota aparece");
+  await expect(page.getByTestId("threat-card")).toContainText("FireHOL level 1");
+  await expect(page.getByTestId("threat-badge")).toHaveText("1");
+  const row = page.getByTestId("conn-threat");
+  await expect(row).toContainText("updater32.exe");
+  await expect(row).toContainText("En lista negra");
+
+  // El hallazgo aparece en el panel con prioridad crítica.
+  await page.getByTestId("nav-dashboard").click();
+  await expect(page.getByTestId("findings")).toContainText("updater32.exe está conectado a 198.51.100.77");
+
+  await page.getByTestId("nav-connections").click();
+  await page.getByTestId("block-ip").click();
+  await page.getByTestId("confirm-ok").click();
+  await expect(page.getByTestId("threat-verdict")).toContainText("Ninguna conexión");
+  await expect(page.getByTestId("blocked-ips")).toContainText("198.51.100.77");
+  await expect(page.getByTestId("threat-badge")).toHaveCount(0);
+
+  // Se recuerda entre sesiones.
+  await page.reload();
+  await page.getByTestId("nav-connections").click();
+  await expect(page.getByTestId("threat-toggle")).toHaveText("Desactivar");
+  await page.getByTestId("threat-toggle").click();
+  await expect(page.getByTestId("threat-card")).toContainText("No sustituye a un antivirus");
+});
+
 test("cambio de idioma a inglés", async ({ page }) => {
   await page.getByTestId("lang-toggle").click();
   await expect(page.getByTestId("nav-dashboard")).toHaveText("Dashboard");

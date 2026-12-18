@@ -24,6 +24,10 @@ probado en máquinas reales (solo compilan y pasan tests en CI).
     Ventana de seguridad (solo Windows): el ayudante elevado sigue vivo N s y restaura si no aparece
     `<base>.confirm`; escribe `<base>.final.json`.
   - `assess.rs`: puntuación. En modo `shield`/`isolate` los puertos expuestos no penalizan ni cuentan como accesibles.
+    Conexiones en listas de reputación: hallazgo `threatConnection` (crítico, 25 por IP, máx. 50).
+  - `threatintel.rs`: listas públicas de IP (Feodo, FireHOL level1), solo IPv4, rangos fusionados + búsqueda binaria.
+    Opcional (el usuario lo activa; se recuerda en `localStorage`). Caché en `app_cache_dir` de Tauri, vigencia 12 h.
+    HTTP con `ureq` + **certificados del sistema** (`native-certs`): antivirus como Avast interceptan HTTPS con su raíz.
 - `src-tauri/src/main.rs`: comprueba el modo ayudante **antes** de crear la ventana.
 - `src/`: `store.ts` (estado + acciones), `views/*`, `i18n.ts` (ES/EN; claves de servicio/hallazgo vienen del núcleo).
 
@@ -33,7 +37,9 @@ probado en máquinas reales (solo compilan y pasan tests en CI).
 - Los scripts de PowerShell se generan en Rust con `q()` para entrecomillar; añadir cualquier script nuevo al test
   `generated_scripts_parse`.
 - Rutas de sistema por API (`GetSystemDirectoryW`, `SHGetKnownFolderPath`), nunca por variables de entorno.
-- Identificadores de regla: `Securiza-Block-{TCP|UDP}-{puerto}`, `Securiza-App-{fnv64}`; grupo `Securiza`.
+- Identificadores de regla: `Securiza-Block-{TCP|UDP}-{puerto}`, `Securiza-App-{fnv64}`, `Securiza-Ip-{fnv64}-{Out|In}`;
+  grupo `Securiza`. `BlockRemote` solo acepta IP públicas (`scanner::is_public`).
+- Securiza no es un antivirus ni debe intentar serlo: la reputación complementa a Defender, no lo sustituye.
 - Las acciones privilegiadas deben pasar por `firewall::validate`.
 - Probar los cambios de interfaz con Playwright (modo demostración) y actualizar `src/mock.ts` si cambia el modelo.
 - Actualizar README.md y este fichero con cada cambio importante; tras compilar bien, commit y push.
@@ -41,3 +47,5 @@ probado en máquinas reales (solo compilan y pasan tests en CI).
 ## Estado
 
 - v0.1.0: MVP completo en Windows. Pendiente: firma de código, sondeo externo opcional, bloqueo por app en Linux/macOS.
+- Reputación de conexiones (Windows; en Linux/macOS detecta pero no bloquea la IP). Siguientes pasos posibles:
+  hash de ejecutables en MalwareBazaar, catálogo CISA KEV.

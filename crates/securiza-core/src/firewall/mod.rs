@@ -42,6 +42,7 @@ mod platform {
         Capabilities {
             block_port: false,
             block_program: false,
+            block_remote: false,
             harden: false,
             isolate: false,
             restore: false,
@@ -121,6 +122,13 @@ pub fn validate(action: &Action) -> Result<(), String> {
                 return Err("El programa no existe".into());
             }
         }
+        Action::BlockRemote { address } | Action::UnblockRemote { address } => {
+            // Solo IP públicas: bloquear la red local o el router podría dejar al equipo sin red.
+            match address.parse::<std::net::IpAddr>() {
+                Ok(ip) if crate::scanner::is_public(&ip) => {}
+                _ => return Err("Dirección remota inválida".into()),
+            }
+        }
         Action::Restore { backup_id } => {
             if !valid_backup_id(backup_id) {
                 return Err("Identificador de copia inválido".into());
@@ -136,14 +144,29 @@ pub fn port_rule_id(protocol: crate::model::Protocol, port: u16) -> String {
     format!("Securiza-Block-{}-{}", protocol.as_str(), port)
 }
 
-/// Nombre estable de regla para un programa (hash FNV-1a de la ruta normalizada).
-pub fn program_rule_id(path: &str) -> String {
+fn fnv64(s: &str) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
-    for b in path.to_lowercase().bytes() {
+    for b in s.bytes() {
         h ^= b as u64;
         h = h.wrapping_mul(0x100000001b3);
     }
-    format!("Securiza-App-{h:016x}")
+    h
+}
+
+/// Nombre estable de regla para un programa (hash FNV-1a de la ruta normalizada).
+pub fn program_rule_id(path: &str) -> String {
+    format!("Securiza-App-{:016x}", fnv64(&path.to_lowercase()))
+}
+
+/// Prefijo de las reglas de una IP remota; se crean `<prefijo>-Out` y `<prefijo>-In`.
+/// La IP se normaliza (p. ej. "::ffff:1.2.3.4" y "1.2.3.4" dan el mismo identificador).
+pub fn remote_rule_id(address: &str) -> String {
+    let norm = match address.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V6(v6)) => v6.to_ipv4_mapped().map(|v4| v4.to_string()).unwrap_or(v6.to_string()),
+        Ok(ip) => ip.to_string(),
+        Err(_) => address.to_string(),
+    };
+    format!("Securiza-Ip-{:016x}", fnv64(&norm))
 }
 
 /// Interpreta "Securiza-Block-TCP-445" -> (Tcp, 445).
@@ -203,5 +226,9 @@ mod tests {
         assert!(validate(&Action::Restore { backup_id: "20261218-101500".into() }).is_ok());
         assert!(validate(&Action::BlockProgram { path: "relative.exe".into() }).is_err());
         assert!(validate(&Action::UnblockProgram { path: "C:\\x\ny".into() }).is_err());
+        assert!(validate(&Action::BlockRemote { address: "8.8.8.8".into() }).is_ok());
+        assert!(validate(&Action::BlockRemote { address: "192.168.1.1".into() }).is_err());
+        assert!(validate(&Action::BlockRemote { address: "1.2.3.4; rm".into() }).is_err());
+        assert_eq!(remote_rule_id("::ffff:1.2.3.4"), remote_rule_id("1.2.3.4"));
     }
 }

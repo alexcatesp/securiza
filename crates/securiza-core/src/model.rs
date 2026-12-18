@@ -84,6 +84,13 @@ pub struct Connection {
     pub remote_public: bool,
     /// La conexión la inició un equipo remoto hacia un puerto en escucha de este PC.
     pub inbound: bool,
+    /// Listas de reputación (ver `threatintel`) que incluyen la IP remota. Vacío = limpia
+    /// o reputación desactivada.
+    #[serde(default)]
+    pub threat: Vec<String>,
+    /// Existe una regla de Securiza que bloquea esta IP remota.
+    #[serde(default)]
+    pub remote_blocked: bool,
 }
 
 /// Perfil del firewall (Windows: Dominio/Privado/Público; Linux: ufw; macOS: firewall de aplicaciones).
@@ -109,6 +116,9 @@ pub struct SecurizaRule {
     pub protocol: Option<Protocol>,
     pub port: Option<u16>,
     pub program: Option<String>,
+    /// IP remota bloqueada (reglas `RemoteAddress`).
+    #[serde(default)]
+    pub remote: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,6 +128,8 @@ pub enum RuleKind {
     PortInbound,
     /// Bloqueo de todo el tráfico saliente de un programa.
     ProgramOutbound,
+    /// Bloqueo de todo el tráfico (entrante y saliente) con una IP remota.
+    RemoteAddress,
 }
 
 /// Comprobación de configuración del sistema (RDP activo, SMBv1, etc.).
@@ -193,6 +205,10 @@ pub enum Action {
     #[serde(rename_all = "camelCase")]
     UnblockProgram { path: String },
     #[serde(rename_all = "camelCase")]
+    BlockRemote { address: String },
+    #[serde(rename_all = "camelCase")]
+    UnblockRemote { address: String },
+    #[serde(rename_all = "camelCase")]
     Harden { level: HardenLevel },
     #[serde(rename_all = "camelCase")]
     Restore { backup_id: String },
@@ -230,6 +246,8 @@ pub struct BackupInfo {
 pub struct Capabilities {
     pub block_port: bool,
     pub block_program: bool,
+    /// Bloquear una IP remota concreta (p. ej. un servidor de botnet).
+    pub block_remote: bool,
     pub harden: bool,
     pub isolate: bool,
     pub restore: bool,

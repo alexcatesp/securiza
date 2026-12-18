@@ -32,6 +32,9 @@ export interface Connection {
   process: ProcessInfo | null;
   remotePublic: boolean;
   inbound: boolean;
+  /** Listas de reputación que incluyen la IP remota (vacío = limpia o desactivado). */
+  threat: string[];
+  remoteBlocked: boolean;
 }
 
 export interface FirewallProfile {
@@ -45,10 +48,11 @@ export interface FirewallProfile {
 
 export interface SecurizaRule {
   id: string;
-  kind: "portInbound" | "programOutbound";
+  kind: "portInbound" | "programOutbound" | "remoteAddress";
   protocol: Protocol | null;
   port: number | null;
   program: string | null;
+  remote: string | null;
 }
 
 export interface PostureCheck {
@@ -121,6 +125,8 @@ export type Action =
   | { type: "unblockPort"; protocol: Protocol; port: number }
   | { type: "blockProgram"; path: string }
   | { type: "unblockProgram"; path: string }
+  | { type: "blockRemote"; address: string }
+  | { type: "unblockRemote"; address: string }
   | { type: "harden"; level: HardenLevel }
   | { type: "restore"; backupId: string }
   | { type: "removeAllRules" };
@@ -151,6 +157,7 @@ export interface BackupInfo {
 export interface Capabilities {
   blockPort: boolean;
   blockProgram: boolean;
+  blockRemote: boolean;
   harden: boolean;
   isolate: boolean;
   restore: boolean;
@@ -162,4 +169,17 @@ export interface SystemInfo {
   version: string;
   elevated: boolean;
   capabilities: Capabilities;
+}
+
+export interface FeedStatus {
+  id: string;
+  name: string;
+  url: string;
+  entries: number;
+  updatedAt: string | null;
+  error: string | null;
+}
+
+export interface ThreatStatus {
+  feeds: FeedStatus[];
 }

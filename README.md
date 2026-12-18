@@ -15,6 +15,7 @@ un solo botón, usando el firewall que ya trae tu sistema.
 | **Panel** | Puntuación de 0 a 100, hallazgos ordenados por gravedad, estado del firewall por perfil y configuración del sistema (Escritorio remoto, SMBv1, Asistencia remota, LLMNR). |
 | **Puertos** | Todos los puertos en escucha con el proceso responsable, el servicio, su riesgo y su alcance (solo este PC / red local / Internet). Bloqueo y desbloqueo individual o de todos los de riesgo alto. |
 | **Conexiones** | Conexiones activas entrantes y salientes en tiempo real, con el programa y si el destino es Internet o la red local. Permite **cortar el tráfico saliente de una app**. |
+| **Reputación de conexiones** | Opcional. Cruza las IP remotas con listas públicas de servidores de botnets y redes de atacantes ([abuse.ch Feodo Tracker](https://feodotracker.abuse.ch/) y [FireHOL level 1](https://iplists.firehol.org/?ipset=firehol_level1)). Si una conexión coincide, aparece como hallazgo crítico y puedes **bloquear esa IP** en ambos sentidos con un clic. Las listas se descargan cada 12 h y se guardan en caché; no se envía ningún dato del equipo. |
 | **Router** | Detecta, mediante UPnP, los puertos que el router ha abierto hacia tu PC sin preguntarte (exposición real a Internet) y permite eliminarlos. |
 | **Securizar todo** | Bloquea toda conexión entrante (incluidas las excepciones), cierra SMB, RDP, NetBIOS, WinRM, VNC, LLMNR y SSDP, y desactiva Escritorio remoto, Asistencia remota, SMBv1 y LLMNR. **Internet sigue funcionando.** |
 | **Ventana de seguridad** | Tras «Securizar todo» tienes 60 s para confirmar que todo funciona; si no confirmas, se deshace solo. Así nunca te quedas sin acceso. |
@@ -44,10 +45,13 @@ Windows, pkexec en Linux, el diálogo de contraseña en macOS).
 - Gusanos y ransomware que se propagan por la red local.
 - Puertos abiertos en el router por UPnP sin tu permiso.
 - Programas que se conectan a Internet sin que lo sepas (bloqueo por app).
+- Conexiones con servidores de control de botnets y redes de atacantes conocidas, si activas la reputación de conexiones.
 
 **No te protege de**
 - Correos o webs fraudulentas (phishing) y descargas maliciosas.
-- Malware que ya está dentro y usa conexiones salientes permitidas.
+- Malware que ya está dentro y usa conexiones salientes permitidas hacia destinos que no están en las listas
+  públicas. La reputación solo detecta infraestructura ya conocida; **no es un antivirus**: no analiza archivos ni
+  comportamiento. Mantén Windows Defender (u otro antivirus) activo.
 - Contraseñas débiles o reutilizadas, ni software sin actualizar.
 
 ## Cómo funciona
@@ -61,7 +65,7 @@ Securiza no instala controladores ni un firewall propio: usa el del sistema.
 | macOS | `socketfilterfw` | Firewall de aplicaciones + ancla de `pf` `com.apple/securiza` |
 
 Todas las reglas que crea se agrupan como **Securiza** (Windows: grupo `Securiza`, nombres `Securiza-Block-TCP-445`,
-`Securiza-App-…`), así que también puedes verlas o borrarlas desde las herramientas del sistema.
+`Securiza-App-…`, `Securiza-Ip-…-Out/-In`), así que también puedes verlas o borrarlas desde las herramientas del sistema.
 
 ### Separación de privilegios
 
@@ -91,6 +95,7 @@ Pruebas:
 cargo test --workspace   # núcleo: escáner, riesgo, puntuación, validación, sintaxis de los scripts de PowerShell
 npm run test:e2e         # interfaz completa con Playwright (modo demostración)
 cargo run -p securiza-core --example scan -- --upnp   # escaneo por consola sin privilegios
+cargo run -p securiza-core --example scan -- --threats  # incluye la reputación de conexiones
 ```
 
 Publicar una versión: sube una etiqueta `vX.Y.Z` y el flujo `release.yml` genera un borrador de release con los
@@ -104,6 +109,7 @@ crates/securiza-core/    Núcleo Rust independiente de la interfaz
   src/known_ports.rs     Catálogo de servicios y su riesgo
   src/assess.rs          Puntuación y hallazgos
   src/upnp.rs            Reenvíos del router (UPnP IGD)
+  src/threatintel.rs     Listas públicas de IP maliciosas: descarga, caché y búsqueda
   src/elevation.rs       Ayudante elevado y ventana de seguridad
   src/firewall/          Adaptadores: windows.rs, linux.rs (ufw), macos.rs (ALF + pf)
 src-tauri/               App Tauri: comandos expuestos a la interfaz
@@ -117,7 +123,9 @@ tests/e2e/               Pruebas Playwright
 
 - Firma de código de los instaladores.
 - Comprobación opcional de exposición desde fuera (sondeo externo con consentimiento).
-- Bloqueo por programa en Linux (nftables + cgroups) y macOS.
+- Bloqueo por programa y por IP remota en Linux (nftables + cgroups) y macOS.
+- Reputación: comprobar el hash de los ejecutables con conexiones en MalwareBazaar y avisar del software con
+  vulnerabilidades explotadas activamente (catálogo CISA KEV).
 - Avisos en tiempo real cuando aparece un puerto nuevo en escucha.
 
 ## Licencia

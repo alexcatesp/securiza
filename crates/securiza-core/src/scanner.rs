@@ -249,6 +249,8 @@ pub fn connections(sockets: &[RawSocket], resolver: &ProcessResolver) -> Vec<Con
                 process: s.pids.first().filter(|p| **p != 0).map(|p| resolver.get(*p)),
                 remote_public: is_public(&remote),
                 inbound: listening.contains(&s.local_port),
+                threat: Vec::new(),
+                remote_blocked: false,
             })
         })
         .collect();
@@ -340,6 +342,7 @@ mod tests {
             protocol: Some(Protocol::Tcp),
             port: Some(3389),
             program: None,
+            remote: None,
         }];
         assert!(listening_ports(&s, &r, &rules, None)[0].blocked);
     }

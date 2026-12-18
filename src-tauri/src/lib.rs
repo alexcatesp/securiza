@@ -1,16 +1,19 @@
 //! Comandos Tauri que expone la app a la interfaz web. Todo el trabajo pesado (escaneo,
 //! PowerShell, UPnP, elevación) se hace en hilos de bloqueo para no congelar la ventana.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use securiza_core::elevation::{self, PrivilegedOutcome, SafetyStatus};
+use securiza_core::threatintel::{self, ThreatDb, ThreatStatus};
 use securiza_core::{Action, BackupInfo, Protocol, Snapshot, SystemInfo, UpnpReport};
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 #[derive(Default)]
 struct AppState {
     /// Último informe UPnP: el escaneo del router tarda unos segundos, así que se reutiliza.
     upnp: Mutex<Option<UpnpReport>>,
+    /// Listas de reputación cargadas; None = reputación desactivada.
+    threats: Mutex<Option<Arc<ThreatDb>>>,
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
@@ -25,7 +28,25 @@ async fn system_info() -> Result<SystemInfo, String> {
 #[tauri::command]
 async fn snapshot(state: State<'_, AppState>) -> Result<Snapshot, String> {
     let upnp = state.upnp.lock().map_err(|e| e.to_string())?.clone();
-    blocking(move || securiza_core::snapshot(upnp.as_ref())).await
+    let threats = state.threats.lock().map_err(|e| e.to_string())?.clone();
+    blocking(move || securiza_core::snapshot(upnp.as_ref(), threats.as_deref())).await
+}
+
+/// Activa la reputación de conexiones y carga las listas. Descarga si la caché tiene más de
+/// 12 h (o siempre con `force`); si no hay red, se queda con la caché.
+#[tauri::command]
+async fn threat_update(app: AppHandle, state: State<'_, AppState>, force: bool) -> Result<ThreatStatus, String> {
+    let dir = app.path().app_cache_dir().ok();
+    let db = blocking(move || threatintel::load(dir.as_deref(), force, true)).await?;
+    let status = db.status();
+    *state.threats.lock().map_err(|e| e.to_string())? = Some(Arc::new(db));
+    Ok(status)
+}
+
+#[tauri::command]
+async fn threat_disable(state: State<'_, AppState>) -> Result<(), String> {
+    *state.threats.lock().map_err(|e| e.to_string())? = None;
+    Ok(())
 }
 
 #[tauri::command]
@@ -76,6 +97,8 @@ pub fn run() {
             system_info,
             snapshot,
             scan_upnp,
+            threat_update,
+            threat_disable,
             remove_upnp_mapping,
             apply,
             safety_signal,

@@ -1,12 +1,21 @@
 //! Escaneo por línea de comandos (sin privilegios):
 //!   cargo run -p securiza-core --example scan            # resumen
 //!   cargo run -p securiza-core --example scan -- --upnp  # incluye el router
+//!   cargo run -p securiza-core --example scan -- --threats  # cruza con listas de reputación
 //!   cargo run -p securiza-core --example scan -- --json  # instantánea completa en JSON
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let upnp = args.iter().any(|a| a == "--upnp").then(securiza_core::upnp::scan);
-    let snap = securiza_core::snapshot(upnp.as_ref());
+    let threats = args.iter().any(|a| a == "--threats").then(|| {
+        let dir = std::env::temp_dir().join("securiza-threats");
+        let db = securiza_core::threatintel::load(Some(&dir), false, true);
+        for f in db.status().feeds {
+            println!("Lista {}: {} rangos, actualizada {:?}, error {:?}", f.name, f.entries, f.updated_at, f.error);
+        }
+        db
+    });
+    let snap = securiza_core::snapshot(upnp.as_ref(), threats.as_ref());
     if args.iter().any(|a| a == "--json") {
         println!("{}", serde_json::to_string_pretty(&snap).unwrap());
         return;
@@ -34,4 +43,7 @@ fn main() {
         }
     }
     println!("Conexiones: {} ({} con IPs públicas)", snap.connections.len(), snap.connections.iter().filter(|c| c.remote_public).count());
+    for c in snap.connections.iter().filter(|c| !c.threat.is_empty()) {
+        println!("  ¡AMENAZA! {}:{} {:?} listas={:?}", c.remote_address, c.remote_port, c.process.as_ref().map(|p| &p.name), c.threat);
+    }
 }

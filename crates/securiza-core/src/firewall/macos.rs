@@ -46,6 +46,7 @@ pub fn capabilities() -> Capabilities {
     Capabilities {
         block_port: true,
         block_program: false,
+        block_remote: false,
         harden: true,
         isolate: true,
         restore: true,
@@ -163,7 +164,10 @@ pub fn execute(action: &Action) -> ActionResult {
             harden(*level, &id).map(|_| ("Protección aplicada".into(), Some(id)))
         }
         Action::Restore { backup_id } => restore(backup_id).map(|_| ("Configuración restaurada".into(), None)),
-        Action::BlockProgram { .. } | Action::UnblockProgram { .. } => {
+        Action::BlockProgram { .. }
+        | Action::UnblockProgram { .. }
+        | Action::BlockRemote { .. }
+        | Action::UnblockRemote { .. } => {
             Err("Bloqueo por programa aún no disponible en macOS".into())
         }
     };

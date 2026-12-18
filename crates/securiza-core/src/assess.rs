@@ -3,7 +3,7 @@
 
 use serde_json::{json, Map, Value};
 
-use crate::model::{Assessment, Exposure, Finding, FirewallState, ListeningPort, Risk, UpnpReport};
+use crate::model::{Assessment, Connection, Exposure, Finding, FirewallState, ListeningPort, Risk, UpnpReport};
 
 fn finding(code: &str, risk: Risk, penalty: u32, params: Value) -> Finding {
     let params = match params {
@@ -13,7 +13,12 @@ fn finding(code: &str, risk: Risk, penalty: u32, params: Value) -> Finding {
     Finding { code: code.into(), risk, params, penalty }
 }
 
-pub fn assess(fw: &FirewallState, ports: &[ListeningPort], upnp: Option<&UpnpReport>) -> Assessment {
+pub fn assess(
+    fw: &FirewallState,
+    ports: &[ListeningPort],
+    connections: &[Connection],
+    upnp: Option<&UpnpReport>,
+) -> Assessment {
     let mut f: Vec<Finding> = Vec::new();
     let protected_mode = fw.mode == "shield" || fw.mode == "isolate";
 
@@ -65,6 +70,25 @@ pub fn assess(fw: &FirewallState, ports: &[ListeningPort], upnp: Option<&UpnpRep
             json!({ "protocol": p.protocol, "port": p.port, "service": p.service,
                     "process": p.processes.first().map(|x| x.name.clone()),
                     "internet": p.exposure == Exposure::Internet }),
+        ));
+    }
+
+    // Conexiones con IP en listas de reputación: una por IP remota, máximo 50 puntos.
+    let mut seen = std::collections::HashSet::new();
+    let mut threat_pen = 0;
+    for c in connections.iter().filter(|c| !c.threat.is_empty() && !c.remote_blocked) {
+        if !seen.insert(c.remote_address.clone()) {
+            continue;
+        }
+        let pen = if threat_pen >= 50 { 0 } else { 25.min(50 - threat_pen) };
+        threat_pen += pen;
+        f.push(finding(
+            "threatConnection",
+            Risk::Critical,
+            pen,
+            json!({ "address": c.remote_address, "port": c.remote_port,
+                    "process": c.process.as_ref().map(|p| p.name.clone()),
+                    "feeds": c.threat.join(", ") }),
         ));
     }
 
@@ -143,14 +167,14 @@ mod tests {
 
     #[test]
     fn clean_system_scores_a() {
-        let a = assess(&fw(true, "open"), &[port(5000, Risk::Info, Exposure::Local, false)], None);
+        let a = assess(&fw(true, "open"), &[port(5000, Risk::Info, Exposure::Local, false)], &[], None);
         assert_eq!(a.score, 100);
         assert_eq!(a.grade, "A");
     }
 
     #[test]
     fn disabled_firewall_and_smb_penalised() {
-        let a = assess(&fw(false, "open"), &[port(445, Risk::Critical, Exposure::Network, false)], None);
+        let a = assess(&fw(false, "open"), &[port(445, Risk::Critical, Exposure::Network, false)], &[], None);
         assert_eq!(a.score, 100 - 35 - 12);
         assert_eq!(a.findings[0].code, "firewallDisabled");
         assert_eq!(a.high_risk, 1);
@@ -158,20 +182,53 @@ mod tests {
 
     #[test]
     fn blocked_ports_and_shield_do_not_penalise() {
-        let a = assess(&fw(true, "open"), &[port(445, Risk::Critical, Exposure::Network, true)], None);
+        let a = assess(&fw(true, "open"), &[port(445, Risk::Critical, Exposure::Network, true)], &[], None);
         assert_eq!(a.score, 100);
         assert_eq!(a.blocked, 1);
-        let b = assess(&fw(true, "shield"), &[port(3389, Risk::Critical, Exposure::Network, false)], None);
+        let b = assess(&fw(true, "shield"), &[port(3389, Risk::Critical, Exposure::Network, false)], &[], None);
         assert_eq!(b.score, 100);
         assert_eq!(b.findings[0].code, "exposedPortMitigated");
         assert_eq!(b.exposed, 0);
         assert_eq!(b.high_risk, 0);
     }
 
+    fn conn(addr: &str, threat: &[&str], blocked: bool) -> Connection {
+        Connection {
+            protocol: Protocol::Tcp,
+            local_address: "192.168.1.10".into(),
+            local_port: 50000,
+            remote_address: addr.into(),
+            remote_port: 443,
+            state: "ESTABLISHED".into(),
+            process: None,
+            remote_public: true,
+            inbound: false,
+            threat: threat.iter().map(|s| s.to_string()).collect(),
+            remote_blocked: blocked,
+        }
+    }
+
+    #[test]
+    fn threat_connections_penalised_once_per_ip_and_capped() {
+        let conns = vec![
+            conn("1.1.1.1", &["feodo"], false),
+            conn("1.1.1.1", &["feodo"], false), // misma IP: un solo hallazgo
+            conn("2.2.2.2", &["firehol1"], false),
+            conn("3.3.3.3", &["firehol1"], false),
+            conn("4.4.4.4", &["firehol1"], true), // ya bloqueada: no cuenta
+            conn("5.5.5.5", &[], false),
+        ];
+        let a = assess(&fw(true, "open"), &[], &conns, None);
+        let hits: Vec<_> = a.findings.iter().filter(|f| f.code == "threatConnection").collect();
+        assert_eq!(hits.len(), 3);
+        assert_eq!(a.score, 50);
+        assert_eq!(hits[0].risk, Risk::Critical);
+    }
+
     #[test]
     fn port_penalty_is_capped() {
         let ports: Vec<_> = (1..=10).map(|i| port(i, Risk::Critical, Exposure::Network, false)).collect();
-        let a = assess(&fw(true, "open"), &ports, None);
+        let a = assess(&fw(true, "open"), &ports, &[], None);
         assert_eq!(a.score, 60);
     }
 }

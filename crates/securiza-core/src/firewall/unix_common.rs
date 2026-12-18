@@ -63,7 +63,7 @@ pub fn save_rules(rules: &[SecurizaRule]) -> Result<(), String> {
 pub fn add_port_rule(rules: &mut Vec<SecurizaRule>, protocol: Protocol, port: u16) {
     let id = super::port_rule_id(protocol, port);
     if !rules.iter().any(|r| r.id == id) {
-        rules.push(SecurizaRule { id, kind: RuleKind::PortInbound, protocol: Some(protocol), port: Some(port), program: None });
+        rules.push(SecurizaRule { id, kind: RuleKind::PortInbound, protocol: Some(protocol), port: Some(port), program: None, remote: None });
     }
 }
 

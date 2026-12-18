@@ -12,7 +12,7 @@ use std::process::Command;
 use base64::Engine;
 use serde::Deserialize;
 
-use super::{port_rule_id, program_rule_id, parse_port_rule_id};
+use super::{port_rule_id, program_rule_id, parse_port_rule_id, remote_rule_id};
 use crate::known_ports::HARDEN_BLOCK;
 use crate::model::{
     Action, ActionResult, BackupInfo, Capabilities, FirewallProfile, FirewallState, HardenLevel,
@@ -99,9 +99,10 @@ $profiles = @(Get-NetFirewallProfile | ForEach-Object {
   [pscustomobject]@{ name = "$($_.Name)"; enabled = "$($_.Enabled)"; inbound = "$($_.DefaultInboundAction)";
                      outbound = "$($_.DefaultOutboundAction)"; allowInbound = "$($_.AllowInboundRules)" } })
 $rules = @(Get-NetFirewallRule -Group 'Securiza' -ErrorAction SilentlyContinue | ForEach-Object {
-  $prog = $null
+  $prog = $null; $remote = $null
   if ($_.Name -like 'Securiza-App-*') { $prog = ($_ | Get-NetFirewallApplicationFilter).Program }
-  [pscustomobject]@{ name = $_.Name; program = $prog } })
+  if ($_.Name -like 'Securiza-Ip-*-Out') { $remote = "$(@(($_ | Get-NetFirewallAddressFilter).RemoteAddress)[0])" }
+  [pscustomobject]@{ name = $_.Name; program = $prog; remote = $remote } })
 $active = @(Get-NetConnectionProfile -ErrorAction SilentlyContinue | ForEach-Object { "$($_.NetworkCategory)" })
 $smb1 = $null
 try { $smb1 = [bool](Get-SmbServerConfiguration -ErrorAction Stop).EnableSMB1Protocol } catch {}
@@ -127,6 +128,8 @@ struct PsProfile {
 struct PsRule {
     name: String,
     program: Option<String>,
+    #[serde(default)]
+    remote: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -192,6 +195,7 @@ fn parse_state(json: &str) -> Result<FirewallState, String> {
                 protocol: Some(protocol),
                 port: Some(port),
                 program: None,
+                remote: None,
             });
         } else if r.name.starts_with("Securiza-App-") {
             rules.push(SecurizaRule {
@@ -200,6 +204,16 @@ fn parse_state(json: &str) -> Result<FirewallState, String> {
                 protocol: None,
                 port: None,
                 program: r.program.clone(),
+                remote: None,
+            });
+        } else if r.name.starts_with("Securiza-Ip-") && r.name.ends_with("-Out") {
+            rules.push(SecurizaRule {
+                id: r.name.clone(),
+                kind: RuleKind::RemoteAddress,
+                protocol: None,
+                port: None,
+                program: None,
+                remote: r.remote.clone(),
             });
         }
     }
@@ -236,6 +250,7 @@ pub fn capabilities() -> Capabilities {
     Capabilities {
         block_port: true,
         block_program: true,
+        block_remote: true,
         harden: true,
         isolate: true,
         restore: true,
@@ -377,6 +392,35 @@ Set-Content -Path (Join-Path $dir 'restored') -Value (Get-Date).ToString('o')
     s
 }
 
+/// Bloquea todo el tráfico con una IP remota, en ambos sentidos.
+fn ps_block_remote(address: &str) -> String {
+    let id = remote_rule_id(address);
+    let mut s = String::new();
+    for (dir, suffix, label) in [("Outbound", "Out", "saliente"), ("Inbound", "In", "entrante")] {
+        let rid = format!("{id}-{suffix}");
+        s.push_str(&format!(
+            "Remove-NetFirewallRule -Name {rid} -ErrorAction SilentlyContinue\n\
+             New-NetFirewallRule -Name {rid} -DisplayName {dn} -Group {g} -Description 'Creada por Securiza (reputación)' \
+             -Direction {dir} -Action Block -RemoteAddress {a} -Profile Any | Out-Null\n",
+            rid = q(&rid),
+            dn = q(&format!("Securiza: {address} {label} bloqueado")),
+            g = q(GROUP),
+            a = q(address),
+        ));
+    }
+    s
+}
+
+fn ps_unblock_remote(address: &str) -> String {
+    let id = remote_rule_id(address);
+    format!(
+        "Remove-NetFirewallRule -Name {} -ErrorAction SilentlyContinue\n\
+         Remove-NetFirewallRule -Name {} -ErrorAction SilentlyContinue\n",
+        q(&format!("{id}-Out")),
+        q(&format!("{id}-In")),
+    )
+}
+
 fn run(script: String, ok_msg: String) -> ActionResult {
     match powershell(&script) {
         Ok(_) => ActionResult::ok(ok_msg),
@@ -423,6 +467,12 @@ pub fn execute(action: &Action) -> ActionResult {
             ),
             "Programa desbloqueado".into(),
         ),
+        Action::BlockRemote { address } => {
+            run(ps_block_remote(address), format!("{address} bloqueada"))
+        }
+        Action::UnblockRemote { address } => {
+            run(ps_unblock_remote(address), format!("{address} desbloqueada"))
+        }
         Action::RemoveAllRules => run(
             format!("Remove-NetFirewallRule -Group {} -ErrorAction SilentlyContinue", q(GROUP)),
             "Reglas de Securiza eliminadas".into(),
@@ -484,6 +534,8 @@ mod tests {
             ("harden-isolate", harden_script(HardenLevel::Isolate, "20261218-000000")),
             ("restore", restore_script("20261218-000000")),
             ("block", ps_block_port(Protocol::Udp, 1900)),
+            ("block-remote", ps_block_remote("203.0.113.7")),
+            ("unblock-remote", ps_unblock_remote("203.0.113.7")),
             ("state", STATE_SCRIPT.to_string()),
         ];
         for (name, script) in scripts {

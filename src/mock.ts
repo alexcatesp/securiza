@@ -17,6 +17,7 @@ import type {
   SafetyStatus,
   Snapshot,
   SystemInfo,
+  ThreatStatus,
   UpnpReport,
 } from "./types";
 
@@ -41,18 +42,40 @@ const basePorts: Omit<ListeningPort, "blocked">[] = [
   { protocol: "TCP", port: 27015, addresses: ["0.0.0.0"], processes: [sys(8812, "GameServer.exe", "C:\\Games\\Server\\GameServer.exe")], service: null, risk: "medium", exposure: "network", ephemeral: false },
 ];
 
-const connections: Connection[] = [
-  { protocol: "TCP", localAddress: "192.168.1.34", localPort: 8080, remoteAddress: "185.220.101.47", remotePort: 51544, state: "ESTABLISHED", process: sys(7344, "node.exe", "C:\\Program Files\\nodejs\\node.exe"), remotePublic: true, inbound: true },
-  { protocol: "TCP", localAddress: "192.168.1.34", localPort: 61022, remoteAddress: "142.250.184.4", remotePort: 443, state: "ESTABLISHED", process: sys(6120, "chrome.exe", "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"), remotePublic: true, inbound: false },
-  { protocol: "TCP", localAddress: "192.168.1.34", localPort: 61040, remoteAddress: "140.82.121.4", remotePort: 443, state: "ESTABLISHED", process: sys(9020, "Code.exe", "C:\\Users\\demo\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe"), remotePublic: true, inbound: false },
-  { protocol: "TCP", localAddress: "192.168.1.34", localPort: 61101, remoteAddress: "45.33.32.156", remotePort: 4444, state: "ESTABLISHED", process: sys(10444, "updater32.exe", "C:\\Users\\demo\\AppData\\Roaming\\updater32.exe"), remotePublic: true, inbound: false },
-  { protocol: "TCP", localAddress: "192.168.1.34", localPort: 61200, remoteAddress: "192.168.1.20", remotePort: 445, state: "ESTABLISHED", process: sys(4, "System"), remotePublic: false, inbound: false },
-  { protocol: "TCP", localAddress: "192.168.1.34", localPort: 61230, remoteAddress: "13.107.42.14", remotePort: 443, state: "TIME_WAIT", process: null, remotePublic: true, inbound: false },
+const baseConnections: Connection[] = [
+  { protocol: "TCP", localAddress: "192.168.1.34", localPort: 8080, remoteAddress: "185.220.101.47", remotePort: 51544, state: "ESTABLISHED", process: sys(7344, "node.exe", "C:\\Program Files\\nodejs\\node.exe"), remotePublic: true, inbound: true, threat: [], remoteBlocked: false },
+  { protocol: "TCP", localAddress: "192.168.1.34", localPort: 61022, remoteAddress: "142.250.184.4", remotePort: 443, state: "ESTABLISHED", process: sys(6120, "chrome.exe", "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"), remotePublic: true, inbound: false, threat: [], remoteBlocked: false },
+  { protocol: "TCP", localAddress: "192.168.1.34", localPort: 61040, remoteAddress: "140.82.121.4", remotePort: 443, state: "ESTABLISHED", process: sys(9020, "Code.exe", "C:\\Users\\demo\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe"), remotePublic: true, inbound: false, threat: [], remoteBlocked: false },
+  { protocol: "TCP", localAddress: "192.168.1.34", localPort: 61101, remoteAddress: "198.51.100.77", remotePort: 4444, state: "ESTABLISHED", process: sys(10444, "updater32.exe", "C:\\Users\\demo\\AppData\\Roaming\\updater32.exe"), remotePublic: true, inbound: false, threat: [], remoteBlocked: false },
+  { protocol: "TCP", localAddress: "192.168.1.34", localPort: 61200, remoteAddress: "192.168.1.20", remotePort: 445, state: "ESTABLISHED", process: sys(4, "System"), remotePublic: false, inbound: false, threat: [], remoteBlocked: false },
+  { protocol: "TCP", localAddress: "192.168.1.34", localPort: 61230, remoteAddress: "13.107.42.14", remotePort: 443, state: "TIME_WAIT", process: null, remotePublic: true, inbound: false, threat: [], remoteBlocked: false },
 ];
 
 let mode: Mode = "open";
 const blocked = new Set<string>(["UDP-1900"]);
 const blockedPrograms = new Set<string>();
+const blockedRemotes = new Set<string>();
+let threatEnabled = false;
+/** IP de la demostración que aparecen en las listas (direcciones de documentación, RFC 5737). */
+const threatList: Record<string, string[]> = { "198.51.100.77": ["feodo", "firehol1"] };
+
+function threatStatus(): ThreatStatus {
+  const updatedAt = new Date().toISOString();
+  return {
+    feeds: [
+      { id: "feodo", name: "abuse.ch Feodo Tracker", url: "https://feodotracker.abuse.ch/downloads/ipblocklist.txt", entries: 5, updatedAt, error: null },
+      { id: "firehol1", name: "FireHOL level 1", url: "https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/firehol_level1.netset", entries: 3918, updatedAt, error: null },
+    ],
+  };
+}
+
+function connections(): Connection[] {
+  return baseConnections.map((c) => ({
+    ...c,
+    threat: threatEnabled && c.remotePublic ? (threatList[c.remoteAddress] ?? []) : [],
+    remoteBlocked: blockedRemotes.has(c.remoteAddress),
+  }));
+}
 const backups: BackupInfo[] = [];
 let upnpMappings: UpnpReport["mappings"] = [
   { protocol: "TCP", externalPort: 8080, internalClient: "192.168.1.34", internalPort: 8080, description: "node-dev-tunnel", enabled: true, leaseDuration: 0, toThisHost: true },
@@ -82,9 +105,10 @@ function firewall(): FirewallState {
     rules: [
       ...[...blocked].map((k) => {
         const [protocol, port] = k.split("-");
-        return { id: `Securiza-Block-${k}`, kind: "portInbound" as const, protocol: protocol as Protocol, port: Number(port), program: null };
+        return { id: `Securiza-Block-${k}`, kind: "portInbound" as const, protocol: protocol as Protocol, port: Number(port), program: null, remote: null };
       }),
-      ...[...blockedPrograms].map((program) => ({ id: `Securiza-App-${program.length}`, kind: "programOutbound" as const, protocol: null, port: null, program })),
+      ...[...blockedPrograms].map((program) => ({ id: `Securiza-App-${program.length}`, kind: "programOutbound" as const, protocol: null, port: null, program, remote: null })),
+      ...[...blockedRemotes].map((remote) => ({ id: `Securiza-Ip-${remote}-Out`, kind: "remoteAddress" as const, protocol: null, port: null, program: null, remote })),
     ],
     posture: Object.entries(posture).map(([id, ok]) => ({ id, ok })),
   };
@@ -99,8 +123,17 @@ function ports(): ListeningPort[] {
 
 const order: Risk[] = ["info", "low", "medium", "high", "critical"];
 
-function assessment(fw: FirewallState, ps: ListeningPort[]): Assessment {
+function assessment(fw: FirewallState, ps: ListeningPort[], conns: Connection[]): Assessment {
   const findings: Finding[] = [];
+  let threatPen = 0;
+  const seen = new Set<string>();
+  for (const c of conns.filter((c) => c.threat.length && !c.remoteBlocked)) {
+    if (seen.has(c.remoteAddress)) continue;
+    seen.add(c.remoteAddress);
+    const pen = threatPen >= 50 ? 0 : Math.min(25, 50 - threatPen);
+    threatPen += pen;
+    findings.push({ code: "threatConnection", risk: "critical", penalty: pen, params: { address: c.remoteAddress, port: c.remotePort, process: c.process?.name ?? null, feeds: c.threat.join(", ") } });
+  }
   const prot = fw.mode !== "open";
   let portPen = 0;
   for (const p of ps) {
@@ -146,7 +179,8 @@ function assessment(fw: FirewallState, ps: ListeningPort[]): Assessment {
 function snapshot(): Snapshot {
   const fw = firewall();
   const ps = ports();
-  return { firewall: fw, ports: ps, connections, assessment: assessment(fw, ps), scannedAt: new Date().toISOString(), scanError: null };
+  const conns = connections();
+  return { firewall: fw, ports: ps, connections: conns, assessment: assessment(fw, ps, conns), scannedAt: new Date().toISOString(), scanError: null };
 }
 
 function restore(id: string): ActionResult {
@@ -172,9 +206,16 @@ function exec(a: Action): ActionResult {
     case "unblockProgram":
       blockedPrograms.delete(a.path);
       return { ok: true, message: "Programa desbloqueado", backupId: null };
+    case "blockRemote":
+      blockedRemotes.add(a.address);
+      return { ok: true, message: `${a.address} bloqueada`, backupId: null };
+    case "unblockRemote":
+      blockedRemotes.delete(a.address);
+      return { ok: true, message: `${a.address} desbloqueada`, backupId: null };
     case "removeAllRules":
       blocked.clear();
       blockedPrograms.clear();
+      blockedRemotes.clear();
       return { ok: true, message: "Reglas eliminadas", backupId: null };
     case "harden": {
       const now = new Date();
@@ -196,7 +237,7 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
   const r = (v: unknown) => v as T;
   switch (cmd) {
     case "system_info":
-      return r({ os: "windows", version: "0.1.0-demo", elevated: false, capabilities: { blockPort: true, blockProgram: true, harden: true, isolate: true, restore: true, safetyWindow: true } } satisfies SystemInfo);
+      return r({ os: "windows", version: "0.1.0-demo", elevated: false, capabilities: { blockPort: true, blockProgram: true, blockRemote: true, harden: true, isolate: true, restore: true, safetyWindow: true } } satisfies SystemInfo);
     case "snapshot":
       return r(snapshot());
     case "scan_upnp":
@@ -236,6 +277,12 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
     }
     case "list_backups":
       return r([...backups]);
+    case "threat_update":
+      threatEnabled = true;
+      return r(threatStatus());
+    case "threat_disable":
+      threatEnabled = false;
+      return r(undefined);
     default:
       throw new Error(`Comando desconocido: ${cmd}`);
   }

@@ -315,3 +315,15 @@ tr.is-blocked td.cell-action { opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Reputación de conexiones */
+.threat-card { margin-bottom: 16px; display: flex; flex-direction: column; gap: 10px; }
+.threat-card.threat-alert { border-color: rgba(255, 61, 127, .55); box-shadow: 0 0 0 1px rgba(255, 61, 127, .25), 0 0 24px -8px rgba(255, 61, 127, .5); }
+.threat-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.threat-body { display: flex; flex-direction: column; gap: 8px; }
+.threat-verdict { font-weight: 600; }
+.threat-verdict.ok { color: var(--ok); }
+.threat-verdict.bad { color: var(--crit); }
+.feeds { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+.feeds strong { color: var(--text); font-weight: 600; }
+.feeds li.bad { color: var(--bad); }
