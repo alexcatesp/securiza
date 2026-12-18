@@ -28,6 +28,12 @@ probado en máquinas reales (solo compilan y pasan tests en CI).
   - `threatintel.rs`: listas públicas de IP (Feodo, FireHOL level1), solo IPv4, rangos fusionados + búsqueda binaria.
     Opcional (el usuario lo activa; se recuerda en `localStorage`). Caché en `app_cache_dir` de Tauri, vigencia 12 h.
     HTTP con `ureq` + **certificados del sistema** (`native-certs`): antivirus como Avast interceptan HTTPS con su raíz.
+  - `malwarehash.rs`: SHA-256 (`sha2`) de los ejecutables de `program_paths()` y consulta `get_info` a
+    `mb-api.abuse.ch` con cabecera `Auth-Key`. Desde el 21-10-2026 abuse.ch exige Auth-Key (gratuita) para la API y
+    los exports de MalwareBazaar; las listas de Feodo en texto siguen libres. Caché `malwarebazaar-cache.json`
+    (ruta+tamaño+fecha → hash; hash → veredicto; limpios caducan a las 24 h, maliciosos no). La clave se guarda en
+    `app_config_dir/abusech-auth-key` (nunca en la webview) y se valida (`valid_key`) antes de ir en una cabecera.
+  - `Snapshot.programs`: veredictos de los programas activos; hallazgo `malwareProgram` (crítico, 30, máx. 60).
 - `src-tauri/src/main.rs`: comprueba el modo ayudante **antes** de crear la ventana.
 - `src/`: `store.ts` (estado + acciones), `views/*`, `i18n.ts` (ES/EN; claves de servicio/hallazgo vienen del núcleo).
 
@@ -47,5 +53,6 @@ probado en máquinas reales (solo compilan y pasan tests en CI).
 ## Estado
 
 - v0.1.0: MVP completo en Windows. Pendiente: firma de código, sondeo externo opcional, bloqueo por app en Linux/macOS.
-- Reputación de conexiones (Windows; en Linux/macOS detecta pero no bloquea la IP). Siguientes pasos posibles:
-  hash de ejecutables en MalwareBazaar, catálogo CISA KEV.
+- Reputación de conexiones (Windows; en Linux/macOS detecta pero no bloquea la IP).
+- MalwareBazaar con la Auth-Key del usuario (todas las plataformas; cortar la app solo en Windows).
+- Siguiente paso posible: catálogo CISA KEV (software vulnerable).

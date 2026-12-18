@@ -1,7 +1,7 @@
 import { t } from "../i18n";
-import { refresh, run, setThreatEnabled, store, updateThreats } from "../store";
-import type { Connection } from "../types";
-import { button, confirmDialog, fmtAddr, formatTime, h, icon } from "../ui";
+import { refresh, run, scanMalware, setMalwareKey, setThreatEnabled, store, updateThreats } from "../store";
+import type { Connection, ProgramVerdict } from "../types";
+import { button, confirmDialog, fmtAddr, formatTime, h, icon, modal } from "../ui";
 
 const ui = { auto: true };
 let timer: number | undefined;
@@ -107,7 +107,139 @@ function threatCard(threats: Connection[]): HTMLElement {
   );
 }
 
-function row(c: Connection, blocked: Set<string>): HTMLElement {
+/** Diálogo para introducir la Auth-Key de abuse.ch (en un modal: la vista se redibuja cada 5 s). */
+function keyDialog() {
+  const input = h("input", {
+    class: "search key-input",
+    type: "password",
+    autocomplete: "off",
+    spellcheck: "false",
+    placeholder: t("mb.keyPlaceholder"),
+    "data-testid": "mb-key-input",
+  });
+  let close: () => void = () => {};
+  const save = button(t("mb.saveKey"), {
+    kind: "primary",
+    icon: "check",
+    testid: "mb-key-save",
+    onClick: async () => {
+      const key = input.value.trim();
+      if (!key) return;
+      save.disabled = true;
+      save.textContent = t("mb.verifying");
+      if (await setMalwareKey(key)) close();
+      else {
+        save.disabled = false;
+        save.textContent = t("mb.saveKey");
+      }
+    },
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") save.click();
+  });
+  const content = h(
+    "div",
+    { "data-testid": "mb-key-modal" },
+    h("h2", { class: "modal-title" }, t("mb.keyTitle")),
+    h("p", { class: "modal-body" }, t("mb.keyHelp")),
+    h("p", { class: "modal-body mono small" }, "https://auth.abuse.ch/"),
+    input,
+    h("p", { class: "muted small" }, t("mb.keyStorage")),
+    h("div", { class: "modal-actions" }, button(t("common.cancel"), { kind: "ghost", onClick: () => close() }), save),
+  );
+  close = modal(content);
+  input.focus();
+}
+
+function verdictChip(v: ProgramVerdict): HTMLElement {
+  return h(
+    "span",
+    { class: "chip risk-critical", title: v.sha256 ?? "", "data-testid": "malware-chip" },
+    v.signature ? t("mb.chipFamily", { family: v.signature }) : t("mb.chip"),
+  );
+}
+
+/** Tarjeta de MalwareBazaar: configurar la clave, estado y programas con coincidencias. */
+function malwareCard(programs: ProgramVerdict[]): HTMLElement {
+  const on = store.malwareConfigured;
+  const bad = programs.filter((p) => p.status === "malicious");
+  const errors = programs.filter((p) => p.status === "error");
+  const clean = programs.filter((p) => p.status === "clean");
+  const blockedApps = blockedPrograms();
+  return h(
+    "section",
+    { class: `card threat-card ${bad.length ? "threat-alert" : ""}`, "data-testid": "mb-card" },
+    h(
+      "div",
+      { class: "threat-head" },
+      h("h3", { class: `card-title ${on && programs.length && !bad.length ? "ok" : ""}` }, icon(bad.length ? "alert" : "shield"), t("mb.title")),
+      h("span", { class: "spacer" }),
+      on
+        ? button(store.malwareScanning ? t("mb.scanning") : t("mb.scan"), {
+            kind: "ghost",
+            icon: "refresh",
+            disabled: store.malwareScanning,
+            testid: "mb-scan",
+            onClick: () => void scanMalware(true),
+          })
+        : null,
+      on
+        ? button(t("mb.removeKey"), { kind: "ghost", icon: "lock", disabled: store.malwareScanning, testid: "mb-remove", onClick: () => void setMalwareKey(null) })
+        : button(t("mb.setKey"), { kind: "primary", icon: "shield", testid: "mb-setup", onClick: keyDialog }),
+    ),
+    !on
+      ? h("p", { class: "muted small" }, t("mb.intro"))
+      : h(
+          "div",
+          { class: "threat-body" },
+          h(
+            "p",
+            { class: `threat-verdict ${bad.length ? "bad" : "ok"}`, "data-testid": "mb-verdict" },
+            store.malwareScanning && !programs.length
+              ? t("mb.scanning")
+              : bad.length
+                ? t(bad.length === 1 ? "mb.found1" : "mb.found", { n: bad.length })
+                : programs.length
+                  ? t("mb.clean", { n: clean.length })
+                  : t("mb.pending"),
+          ),
+          bad.length
+            ? h(
+                "ul",
+                { class: "plain" },
+                ...bad.map((v) => {
+                  const isBlocked = blockedApps.has(v.path.toLowerCase());
+                  return h(
+                    "li",
+                    { class: "rule-item" },
+                    h("span", { class: "mb-item" }, h("strong", null, v.name), " ", verdictChip(v), h("div", { class: "mono small muted", title: v.path }, v.path)),
+                    store.info?.capabilities.blockProgram
+                      ? button(t(isBlocked ? "conn.unblockApp" : "conn.blockApp"), {
+                          kind: isBlocked ? "ghost" : "danger",
+                          icon: isBlocked ? "unlock" : "ban",
+                          disabled: store.busy,
+                          onClick: () => void toggleApp(v.path, v.name, isBlocked),
+                        })
+                      : null,
+                  );
+                }),
+              )
+            : null,
+          h(
+            "p",
+            { class: "muted small" },
+            t("mb.stats", { n: programs.length, clean: clean.length, err: errors.length }),
+            store.malwareLastScan ? ` · ${t("mb.lastScan", { time: formatTime(store.malwareLastScan) })}` : "",
+            errors.length ? h("span", { title: errors.map((e) => `${e.name}: ${e.error}`).join("\n") }, ` · ${t("mb.errorsHint")}`) : null,
+          ),
+          h("p", { class: "muted small" }, t("mb.privacy")),
+        ),
+  );
+}
+
+function row(c: Connection, blocked: Set<string>, verdicts: Map<string, ProgramVerdict>): HTMLElement {
+  const verdict = c.process?.path ? verdicts.get(c.process.path.toLowerCase()) : undefined;
+  const malicious = verdict?.status === "malicious";
   const path = c.process?.path ?? null;
   const isBlocked = !!path && blocked.has(path.toLowerCase());
   const canBlock = !!path && (store.info?.capabilities.blockProgram ?? false);
@@ -115,13 +247,14 @@ function row(c: Connection, blocked: Set<string>): HTMLElement {
   const canBlockIp = c.remotePublic && (store.info?.capabilities.blockRemote ?? false) && (threat || c.remoteBlocked);
   return h(
     "tr",
-    { class: threat && !c.remoteBlocked ? "risk-row-critical" : c.inbound && c.remotePublic ? "risk-row-high" : "", "data-testid": threat ? "conn-threat" : null },
+    { class: (threat && !c.remoteBlocked) || malicious ? "risk-row-critical" : c.inbound && c.remotePublic ? "risk-row-high" : "", "data-testid": threat ? "conn-threat" : null },
     h("td", null, h("span", { class: `dir ${c.inbound ? "dir-in" : "dir-out"}` }, icon(c.inbound ? "arrowIn" : "arrowOut"), t(c.inbound ? "conn.in" : "conn.out"))),
     h(
       "td",
       { title: path ?? "" },
       h("div", { class: "cell-main" }, c.process?.name ?? "—"),
       h("div", { class: "cell-sub mono" }, c.process ? `PID ${c.process.pid}` : ""),
+      malicious ? h("div", { class: "cell-sub" }, verdictChip(verdict!)) : null,
     ),
     h(
       "td",
@@ -165,7 +298,11 @@ export function connectionsView(): HTMLElement {
   const snap = store.snap;
   if (!snap) return h("div", { class: "loading" }, h("div", { class: "spinner" }));
   // Primero las conexiones con IP en listas de reputación.
-  const conns = [...snap.connections].sort((a, b) => Number(b.threat?.length > 0 && !b.remoteBlocked) - Number(a.threat?.length > 0 && !a.remoteBlocked));
+  const programs = snap.programs ?? [];
+  const verdicts = new Map(programs.map((p) => [p.path.toLowerCase(), p]));
+  const danger = (c: Connection) =>
+    Number(c.threat?.length > 0 && !c.remoteBlocked) + Number(!!c.process?.path && verdicts.get(c.process.path.toLowerCase())?.status === "malicious");
+  const conns = [...snap.connections].sort((a, b) => danger(b) - danger(a));
   const threats = conns.filter((c) => c.threat?.length && !c.remoteBlocked);
   const blocked = blockedPrograms();
 
@@ -206,6 +343,7 @@ export function connectionsView(): HTMLElement {
       h("label", { class: "check" }, auto, t("conn.auto")),
     ),
     threatCard(threats),
+    malwareCard(programs),
     h(
       "div",
       { class: "two-col wide-left" },
@@ -220,7 +358,7 @@ export function connectionsView(): HTMLElement {
                 "table",
                 { class: "table", "data-testid": "conn-table" },
                 h("thead", null, h("tr", null, ...["dir", "process", "remote", "state", "action"].map((c) => h("th", null, t(`conn.col.${c}`))))),
-                h("tbody", null, ...conns.map((c) => row(c, blocked))),
+                h("tbody", null, ...conns.map((c) => row(c, blocked, verdicts))),
               )
             : h("p", { class: "empty" }, t("common.none")),
         ),

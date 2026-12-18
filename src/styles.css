@@ -327,3 +327,10 @@ tr.is-blocked td.cell-action { opacity: 1; }
 .feeds { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
 .feeds strong { color: var(--text); font-weight: 600; }
 .feeds li.bad { color: var(--bad); }
+.key-input { width: 100%; margin: 4px 0 8px; font-family: ui-monospace, Consolas, monospace; }
+.mb-item { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.mb-item .mono { flex-basis: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Varias acciones en una fila (p. ej. «Bloquear IP» y «Cortar app»): una debajo de otra. */
+.cell-action:has(> .btn + .btn) { white-space: normal; }
+.cell-action > .btn + .btn { margin-top: 6px; }
+.cell-action:has(> .btn + .btn) > .btn { display: flex; width: 100%; justify-content: center; }

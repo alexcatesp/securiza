@@ -2,6 +2,8 @@
 //!   cargo run -p securiza-core --example scan            # resumen
 //!   cargo run -p securiza-core --example scan -- --upnp  # incluye el router
 //!   cargo run -p securiza-core --example scan -- --threats  # cruza con listas de reputación
+//!   cargo run -p securiza-core --example scan -- --malware  # hashes en MalwareBazaar
+//!       (clave en la variable de entorno SECURIZA_ABUSECH_KEY)
 //!   cargo run -p securiza-core --example scan -- --json  # instantánea completa en JSON
 
 fn main() {
@@ -15,7 +17,17 @@ fn main() {
         }
         db
     });
-    let snap = securiza_core::snapshot(upnp.as_ref(), threats.as_ref());
+    let mut snap = securiza_core::snapshot(upnp.as_ref(), threats.as_ref(), &[]);
+    if args.iter().any(|a| a == "--malware") {
+        let key = std::env::var("SECURIZA_ABUSECH_KEY").expect("falta SECURIZA_ABUSECH_KEY");
+        let paths = securiza_core::program_paths(&snap.ports, &snap.connections);
+        let dir = std::env::temp_dir().join("securiza-threats");
+        let verdicts = securiza_core::malwarehash::check_programs(&key, &paths, Some(&dir), false);
+        for v in &verdicts {
+            println!("MalwareBazaar {:?} {} {:?} {:?}", v.status, v.name, v.signature, v.error);
+        }
+        snap = securiza_core::snapshot(upnp.as_ref(), threats.as_ref(), &verdicts);
+    }
     if args.iter().any(|a| a == "--json") {
         println!("{}", serde_json::to_string_pretty(&snap).unwrap());
         return;

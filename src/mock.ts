@@ -12,6 +12,7 @@ import type {
   ListeningPort,
   Mode,
   PrivilegedOutcome,
+  ProgramVerdict,
   Protocol,
   Risk,
   SafetyStatus,
@@ -58,6 +59,25 @@ const blockedRemotes = new Set<string>();
 let threatEnabled = false;
 /** IP de la demostración que aparecen en las listas (direcciones de documentación, RFC 5737). */
 const threatList: Record<string, string[]> = { "198.51.100.77": ["feodo", "firehol1"] };
+
+// MalwareBazaar simulado. La clave se recuerda en localStorage como haría el fichero real.
+const MB_KEY = "securiza.demoAbuseKey";
+let programVerdicts: ProgramVerdict[] = [];
+/** Hashes de la demostración marcados como malware. */
+const malwareSamples: Record<string, string> = { "updater32.exe": "AgentTesla" };
+
+function malwareScan(): ProgramVerdict[] {
+  const paths = new Map<string, string>();
+  for (const p of basePorts) for (const pr of p.processes) if (pr.path) paths.set(pr.path.toLowerCase(), pr.path);
+  for (const c of baseConnections) if (c.process?.path) paths.set(c.process.path.toLowerCase(), c.process.path);
+  const checkedAt = new Date().toISOString();
+  programVerdicts = [...paths.values()].map((path) => {
+    const name = path.split(/[\\/]/).pop() ?? path;
+    const family = malwareSamples[name.toLowerCase()];
+    return { path, name, sha256: (family ? "e3b0c442" : "9f86d081").padEnd(64, "0"), status: family ? "malicious" : "clean", signature: family ?? null, checkedAt, error: null };
+  });
+  return programVerdicts;
+}
 
 function threatStatus(): ThreatStatus {
   const updatedAt = new Date().toISOString();
@@ -125,6 +145,12 @@ const order: Risk[] = ["info", "low", "medium", "high", "critical"];
 
 function assessment(fw: FirewallState, ps: ListeningPort[], conns: Connection[]): Assessment {
   const findings: Finding[] = [];
+  let malPen = 0;
+  for (const v of programVerdicts.filter((v) => v.status === "malicious")) {
+    const pen = malPen >= 60 ? 0 : Math.min(30, 60 - malPen);
+    malPen += pen;
+    findings.push({ code: "malwareProgram", risk: "critical", penalty: pen, params: { process: v.name, path: v.path, signature: v.signature, sha256: v.sha256 } });
+  }
   let threatPen = 0;
   const seen = new Set<string>();
   for (const c of conns.filter((c) => c.threat.length && !c.remoteBlocked)) {
@@ -180,7 +206,7 @@ function snapshot(): Snapshot {
   const fw = firewall();
   const ps = ports();
   const conns = connections();
-  return { firewall: fw, ports: ps, connections: conns, assessment: assessment(fw, ps, conns), scannedAt: new Date().toISOString(), scanError: null };
+  return { firewall: fw, ports: ps, connections: conns, assessment: assessment(fw, ps, conns), scannedAt: new Date().toISOString(), scanError: null, programs: programVerdicts };
 }
 
 function restore(id: string): ActionResult {
@@ -280,6 +306,22 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
     case "threat_update":
       threatEnabled = true;
       return r(threatStatus());
+    case "malware_status":
+      return r({ configured: !!localStorage.getItem(MB_KEY), programs: programVerdicts });
+    case "malware_set_key": {
+      const key = args.key as string | null;
+      if (key === null) {
+        localStorage.removeItem(MB_KEY);
+        programVerdicts = [];
+        return r(undefined);
+      }
+      if (!/^[A-Za-z0-9]{16,128}$/.test(key) || key.startsWith("bad")) throw new Error("unknown_auth_key");
+      localStorage.setItem(MB_KEY, key);
+      return r(undefined);
+    }
+    case "malware_scan":
+      if (!localStorage.getItem(MB_KEY)) throw new Error("No hay Auth-Key de abuse.ch");
+      return r(malwareScan());
     case "threat_disable":
       threatEnabled = false;
       return r(undefined);

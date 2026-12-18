@@ -7,11 +7,13 @@
 //! - [`elevation`]: ayudante con privilegios y ventana de seguridad con reversión automática.
 //! - [`assess`]: puntuación de seguridad y hallazgos.
 //! - [`threatintel`]: reputación de las IP remotas con listas públicas (opcional).
+//! - [`malwarehash`]: hash de los ejecutables con actividad de red en MalwareBazaar (opcional).
 
 pub mod assess;
 pub mod elevation;
 pub mod firewall;
 pub mod known_ports;
+pub mod malwarehash;
 pub mod model;
 pub mod scanner;
 pub mod threatintel;
@@ -29,18 +31,29 @@ pub struct Snapshot {
     pub assessment: Assessment,
     pub scanned_at: String,
     pub scan_error: Option<String>,
+    /// Resultado de MalwareBazaar para los programas presentes en este escaneo.
+    #[serde(default)]
+    pub programs: Vec<malwarehash::ProgramVerdict>,
 }
 
 /// Escanea todo (sin privilegios). `upnp` es el último informe del router, si se tiene;
 /// `threats`, las listas de reputación si el usuario las ha activado.
-pub fn snapshot(upnp: Option<&UpnpReport>, threats: Option<&threatintel::ThreatDb>) -> Snapshot {
+/// `programs`, los últimos resultados de MalwareBazaar (solo se incluyen los de programas activos).
+pub fn snapshot(
+    upnp: Option<&UpnpReport>,
+    threats: Option<&threatintel::ThreatDb>,
+    programs: &[malwarehash::ProgramVerdict],
+) -> Snapshot {
     let firewall = firewall::state();
     let (ports, mut connections, scan_error) = match scanner::scan(&firewall.rules, upnp) {
         Ok((p, c)) => (p, c, None),
         Err(e) => (Vec::new(), Vec::new(), Some(e)),
     };
     mark_connections(&mut connections, &firewall.rules, threats);
-    let assessment = assess::assess(&firewall, &ports, &connections, upnp);
+    let active: std::collections::HashSet<String> =
+        program_paths(&ports, &connections).iter().map(|p| p.to_lowercase()).collect();
+    let programs: Vec<_> = programs.iter().filter(|v| active.contains(&v.path.to_lowercase())).cloned().collect();
+    let assessment = assess::assess(&firewall, &ports, &connections, &programs, upnp);
     Snapshot {
         firewall,
         ports,
@@ -48,7 +61,20 @@ pub fn snapshot(upnp: Option<&UpnpReport>, threats: Option<&threatintel::ThreatD
         assessment,
         scanned_at: chrono::Local::now().to_rfc3339(),
         scan_error,
+        programs,
     }
+}
+
+/// Ejecutables con actividad de red: dueños de puertos en escucha o de conexiones (sin repetir).
+pub fn program_paths(ports: &[ListeningPort], connections: &[Connection]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    ports
+        .iter()
+        .flat_map(|p| p.processes.iter())
+        .chain(connections.iter().filter_map(|c| c.process.as_ref()))
+        .filter_map(|p| p.path.clone())
+        .filter(|p| seen.insert(p.to_lowercase()))
+        .collect()
 }
 
 /// Marca las conexiones cuya IP remota aparece en las listas o ya está bloqueada.

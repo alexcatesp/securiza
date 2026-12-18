@@ -3,6 +3,7 @@
 
 use serde_json::{json, Map, Value};
 
+use crate::malwarehash::{HashStatus, ProgramVerdict};
 use crate::model::{Assessment, Connection, Exposure, Finding, FirewallState, ListeningPort, Risk, UpnpReport};
 
 fn finding(code: &str, risk: Risk, penalty: u32, params: Value) -> Finding {
@@ -17,6 +18,7 @@ pub fn assess(
     fw: &FirewallState,
     ports: &[ListeningPort],
     connections: &[Connection],
+    programs: &[ProgramVerdict],
     upnp: Option<&UpnpReport>,
 ) -> Assessment {
     let mut f: Vec<Finding> = Vec::new();
@@ -89,6 +91,19 @@ pub fn assess(
             json!({ "address": c.remote_address, "port": c.remote_port,
                     "process": c.process.as_ref().map(|p| p.name.clone()),
                     "feeds": c.threat.join(", ") }),
+        ));
+    }
+
+    // Ejecutables con actividad de red cuyo hash es malware catalogado: 30 cada uno, máximo 60.
+    let mut mal_pen = 0;
+    for v in programs.iter().filter(|v| v.status == HashStatus::Malicious) {
+        let pen = if mal_pen >= 60 { 0 } else { 30.min(60 - mal_pen) };
+        mal_pen += pen;
+        f.push(finding(
+            "malwareProgram",
+            Risk::Critical,
+            pen,
+            json!({ "process": v.name, "path": v.path, "signature": v.signature, "sha256": v.sha256 }),
         ));
     }
 
@@ -167,14 +182,14 @@ mod tests {
 
     #[test]
     fn clean_system_scores_a() {
-        let a = assess(&fw(true, "open"), &[port(5000, Risk::Info, Exposure::Local, false)], &[], None);
+        let a = assess(&fw(true, "open"), &[port(5000, Risk::Info, Exposure::Local, false)], &[], &[], None);
         assert_eq!(a.score, 100);
         assert_eq!(a.grade, "A");
     }
 
     #[test]
     fn disabled_firewall_and_smb_penalised() {
-        let a = assess(&fw(false, "open"), &[port(445, Risk::Critical, Exposure::Network, false)], &[], None);
+        let a = assess(&fw(false, "open"), &[port(445, Risk::Critical, Exposure::Network, false)], &[], &[], None);
         assert_eq!(a.score, 100 - 35 - 12);
         assert_eq!(a.findings[0].code, "firewallDisabled");
         assert_eq!(a.high_risk, 1);
@@ -182,10 +197,10 @@ mod tests {
 
     #[test]
     fn blocked_ports_and_shield_do_not_penalise() {
-        let a = assess(&fw(true, "open"), &[port(445, Risk::Critical, Exposure::Network, true)], &[], None);
+        let a = assess(&fw(true, "open"), &[port(445, Risk::Critical, Exposure::Network, true)], &[], &[], None);
         assert_eq!(a.score, 100);
         assert_eq!(a.blocked, 1);
-        let b = assess(&fw(true, "shield"), &[port(3389, Risk::Critical, Exposure::Network, false)], &[], None);
+        let b = assess(&fw(true, "shield"), &[port(3389, Risk::Critical, Exposure::Network, false)], &[], &[], None);
         assert_eq!(b.score, 100);
         assert_eq!(b.findings[0].code, "exposedPortMitigated");
         assert_eq!(b.exposed, 0);
@@ -218,7 +233,7 @@ mod tests {
             conn("4.4.4.4", &["firehol1"], true), // ya bloqueada: no cuenta
             conn("5.5.5.5", &[], false),
         ];
-        let a = assess(&fw(true, "open"), &[], &conns, None);
+        let a = assess(&fw(true, "open"), &[], &conns, &[], None);
         let hits: Vec<_> = a.findings.iter().filter(|f| f.code == "threatConnection").collect();
         assert_eq!(hits.len(), 3);
         assert_eq!(a.score, 50);
@@ -226,9 +241,32 @@ mod tests {
     }
 
     #[test]
+    fn malicious_programs_are_critical_and_capped() {
+        let v = |name: &str, status: HashStatus| ProgramVerdict {
+            path: format!("C:\\{name}"),
+            name: name.into(),
+            sha256: Some("00".into()),
+            status,
+            signature: Some("AgentTesla".into()),
+            checked_at: None,
+            error: None,
+        };
+        let progs = vec![
+            v("a.exe", HashStatus::Malicious),
+            v("b.exe", HashStatus::Malicious),
+            v("c.exe", HashStatus::Malicious),
+            v("d.exe", HashStatus::Clean),
+            v("e.exe", HashStatus::Error),
+        ];
+        let a = assess(&fw(true, "open"), &[], &[], &progs, None);
+        assert_eq!(a.findings.iter().filter(|f| f.code == "malwareProgram").count(), 3);
+        assert_eq!(a.score, 40);
+    }
+
+    #[test]
     fn port_penalty_is_capped() {
         let ports: Vec<_> = (1..=10).map(|i| port(i, Risk::Critical, Exposure::Network, false)).collect();
-        let a = assess(&fw(true, "open"), &ports, &[], None);
+        let a = assess(&fw(true, "open"), &ports, &[], &[], None);
         assert_eq!(a.score, 60);
     }
 }

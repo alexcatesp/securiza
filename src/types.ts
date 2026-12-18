@@ -96,6 +96,8 @@ export interface Snapshot {
   assessment: Assessment;
   scannedAt: string;
   scanError: string | null;
+  /** Resultados de MalwareBazaar de los programas activos (vacío si no hay clave). */
+  programs: ProgramVerdict[];
 }
 
 export interface UpnpMapping {
@@ -182,4 +184,21 @@ export interface FeedStatus {
 
 export interface ThreatStatus {
   feeds: FeedStatus[];
+}
+
+export type HashStatus = "clean" | "malicious" | "error";
+
+export interface ProgramVerdict {
+  path: string;
+  name: string;
+  sha256: string | null;
+  status: HashStatus;
+  signature: string | null;
+  checkedAt: string | null;
+  error: string | null;
+}
+
+export interface MalwareStatus {
+  configured: boolean;
+  programs: ProgramVerdict[];
 }

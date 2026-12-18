@@ -4,7 +4,9 @@
 import type {
   Action,
   BackupInfo,
+  MalwareStatus,
   PrivilegedOutcome,
+  ProgramVerdict,
   Protocol,
   SafetyStatus,
   Snapshot,
@@ -39,6 +41,9 @@ export const api = {
   listBackups: () => call<BackupInfo[]>("list_backups"),
   threatUpdate: (force: boolean) => call<ThreatStatus>("threat_update", { force }),
   threatDisable: () => call<void>("threat_disable"),
+  malwareStatus: () => call<MalwareStatus>("malware_status"),
+  malwareSetKey: (key: string | null) => call<void>("malware_set_key", { key }),
+  malwareScan: (force: boolean) => call<ProgramVerdict[]>("malware_scan", { force }),
 };
 
 /** Error que devuelve el backend cuando el usuario cancela el diálogo de permisos. */

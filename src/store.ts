@@ -9,6 +9,9 @@ const THREAT_KEY = "securiza.threatIntel";
 /** Cada cuánto se recargan las listas; el backend solo descarga si la caché tiene más de 12 h. */
 const THREAT_INTERVAL = 60 * 60 * 1000;
 let threatTimer: number | undefined;
+/** Cada cuánto se comprueban de nuevo los programas (la caché evita repetir consultas). */
+const MALWARE_INTERVAL = 10 * 60 * 1000;
+let malwareTimer: number | undefined;
 
 export type View = "dashboard" | "ports" | "connections" | "router" | "backups" | "help";
 
@@ -26,6 +29,10 @@ export const store = {
   threatEnabled: localStorage.getItem(THREAT_KEY) === "1",
   threat: null as ThreatStatus | null,
   threatLoading: false,
+  /** MalwareBazaar: hay Auth-Key guardada. */
+  malwareConfigured: false,
+  malwareScanning: false,
+  malwareLastScan: null as string | null,
 };
 
 type Listener = () => void;
@@ -40,8 +47,14 @@ export function emit() {
   for (const fn of listeners) fn();
 }
 
+let refreshAgain = false;
+
 export async function refresh(opts: { silent?: boolean } = {}) {
-  if (store.scanning) return;
+  if (store.scanning) {
+    // Hay un escaneo en curso que quizá empezó antes del cambio: se repite al terminar.
+    refreshAgain = true;
+    return;
+  }
   store.scanning = true;
   if (!opts.silent) emit();
   try {
@@ -54,6 +67,10 @@ export async function refresh(opts: { silent?: boolean } = {}) {
   } finally {
     store.scanning = false;
     emit();
+  }
+  if (refreshAgain) {
+    refreshAgain = false;
+    await refresh({ silent: true });
   }
 }
 
@@ -206,4 +223,62 @@ export async function setThreatEnabled(on: boolean) {
 /** Al arrancar: reactiva la reputación si el usuario la dejó activada. */
 export async function initThreats() {
   if (store.threatEnabled) await setThreatEnabled(true);
+}
+
+function malwareError(msg: string): string {
+  return /unknown_auth_key|unauthorized/i.test(msg) ? t("mb.badKey") : msg;
+}
+
+/** Comprueba en MalwareBazaar los programas con actividad de red y vuelve a escanear. */
+export async function scanMalware(force = false) {
+  if (store.malwareScanning || !store.malwareConfigured) return;
+  store.malwareScanning = true;
+  emit();
+  try {
+    const res = await api.malwareScan(force);
+    store.malwareLastScan = new Date().toISOString();
+    const bad = res.filter((r) => r.status === "malicious").length;
+    if (force) toast(bad ? t("mb.foundToast", { n: bad }) : t("mb.cleanToast", { n: res.length }), bad ? "error" : "ok");
+  } catch (e) {
+    toast(t("mb.failed", { msg: malwareError(String(e)) }), "error");
+  } finally {
+    store.malwareScanning = false;
+  }
+  await refresh({ silent: true });
+}
+
+function startMalwareTimer() {
+  if (malwareTimer !== undefined) clearInterval(malwareTimer);
+  malwareTimer = store.malwareConfigured ? window.setInterval(() => void scanMalware(), MALWARE_INTERVAL) : undefined;
+}
+
+/** Guarda (y valida) la Auth-Key, o la borra con null. Devuelve true si fue bien. */
+export async function setMalwareKey(key: string | null): Promise<boolean> {
+  try {
+    await api.malwareSetKey(key);
+  } catch (e) {
+    toast(t("mb.failed", { msg: malwareError(String(e)) }), "error");
+    return false;
+  }
+  store.malwareConfigured = key !== null;
+  store.malwareLastScan = null;
+  startMalwareTimer();
+  if (key !== null) {
+    toast(t("mb.keySaved"), "ok");
+    await scanMalware();
+  } else {
+    await refresh({ silent: true });
+  }
+  return true;
+}
+
+/** Al arrancar: si hay clave guardada, comprueba los programas. */
+export async function initMalware() {
+  try {
+    store.malwareConfigured = (await api.malwareStatus()).configured;
+  } catch {
+    store.malwareConfigured = false;
+  }
+  startMalwareTimer();
+  if (store.malwareConfigured) await scanMalware();
 }

@@ -1,7 +1,7 @@
 import "./styles.css";
 import { api, isTauri } from "./api";
 import { lang, setLang, t } from "./i18n";
-import { emit, initThreats, refresh, store, subscribe, type View } from "./store";
+import { emit, initMalware, initThreats, refresh, store, subscribe, type View } from "./store";
 import { button, formatTime, h, icon } from "./ui";
 import { backupsView, helpView } from "./views/backups";
 import { connectionsView, stopConnectionsTimer } from "./views/connections";
@@ -22,7 +22,9 @@ const root = document.getElementById("app")!;
 
 function sidebar(): HTMLElement {
   const exposed = store.snap?.assessment.highRisk ?? 0;
-  const threats = new Set((store.snap?.connections ?? []).filter((c) => c.threat?.length && !c.remoteBlocked).map((c) => c.remoteAddress)).size;
+  const threats =
+    new Set((store.snap?.connections ?? []).filter((c) => c.threat?.length && !c.remoteBlocked).map((c) => c.remoteAddress)).size +
+    (store.snap?.programs ?? []).filter((p) => p.status === "malicious").length;
   return h(
     "aside",
     { class: "sidebar" },
@@ -142,7 +144,7 @@ async function boot() {
   }
   emit();
   await refresh();
-  await initThreats();
+  await Promise.all([initThreats(), initMalware()]);
 }
 
 void boot();

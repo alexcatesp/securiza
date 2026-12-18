@@ -16,6 +16,7 @@ un solo botón, usando el firewall que ya trae tu sistema.
 | **Puertos** | Todos los puertos en escucha con el proceso responsable, el servicio, su riesgo y su alcance (solo este PC / red local / Internet). Bloqueo y desbloqueo individual o de todos los de riesgo alto. |
 | **Conexiones** | Conexiones activas entrantes y salientes en tiempo real, con el programa y si el destino es Internet o la red local. Permite **cortar el tráfico saliente de una app**. |
 | **Reputación de conexiones** | Opcional. Cruza las IP remotas con listas públicas de servidores de botnets y redes de atacantes ([abuse.ch Feodo Tracker](https://feodotracker.abuse.ch/) y [FireHOL level 1](https://iplists.firehol.org/?ipset=firehol_level1)). Si una conexión coincide, aparece como hallazgo crítico y puedes **bloquear esa IP** en ambos sentidos con un clic. Las listas se descargan cada 12 h y se guardan en caché; no se envía ningún dato del equipo. |
+| **Programas en MalwareBazaar** | Opcional, con tu [Auth-Key gratuita de abuse.ch](https://auth.abuse.ch/). Calcula el SHA-256 de cada programa con conexiones o puertos abiertos y lo consulta en [MalwareBazaar](https://bazaar.abuse.ch/). Si coincide con una muestra de malware catalogada, lo marca con su familia (p. ej. AgentTesla), lo añade como hallazgo crítico y te deja **cortarle la red**. Solo se envía la huella, nunca el archivo; los resultados se guardan en caché (los limpios se reconsultan a las 24 h). |
 | **Router** | Detecta, mediante UPnP, los puertos que el router ha abierto hacia tu PC sin preguntarte (exposición real a Internet) y permite eliminarlos. |
 | **Securizar todo** | Bloquea toda conexión entrante (incluidas las excepciones), cierra SMB, RDP, NetBIOS, WinRM, VNC, LLMNR y SSDP, y desactiva Escritorio remoto, Asistencia remota, SMBv1 y LLMNR. **Internet sigue funcionando.** |
 | **Ventana de seguridad** | Tras «Securizar todo» tienes 60 s para confirmar que todo funciona; si no confirmas, se deshace solo. Así nunca te quedas sin acceso. |
@@ -46,11 +47,13 @@ Windows, pkexec en Linux, el diálogo de contraseña en macOS).
 - Puertos abiertos en el router por UPnP sin tu permiso.
 - Programas que se conectan a Internet sin que lo sepas (bloqueo por app).
 - Conexiones con servidores de control de botnets y redes de atacantes conocidas, si activas la reputación de conexiones.
+- Muestras de malware ya catalogadas que estén usando la red, si configuras MalwareBazaar.
 
 **No te protege de**
 - Correos o webs fraudulentas (phishing) y descargas maliciosas.
 - Malware que ya está dentro y usa conexiones salientes permitidas hacia destinos que no están en las listas
-  públicas. La reputación solo detecta infraestructura ya conocida; **no es un antivirus**: no analiza archivos ni
+  públicas. La reputación y MalwareBazaar solo detectan infraestructura y muestras ya conocidas (basta recompilar un
+  malware para que su hash cambie); **no es un antivirus**: no analiza el contenido de los archivos ni su
   comportamiento. Mantén Windows Defender (u otro antivirus) activo.
 - Contraseñas débiles o reutilizadas, ni software sin actualizar.
 
@@ -96,6 +99,7 @@ cargo test --workspace   # núcleo: escáner, riesgo, puntuación, validación, 
 npm run test:e2e         # interfaz completa con Playwright (modo demostración)
 cargo run -p securiza-core --example scan -- --upnp   # escaneo por consola sin privilegios
 cargo run -p securiza-core --example scan -- --threats  # incluye la reputación de conexiones
+SECURIZA_ABUSECH_KEY=… cargo run -p securiza-core --example scan -- --malware  # hashes en MalwareBazaar
 ```
 
 Publicar una versión: sube una etiqueta `vX.Y.Z` y el flujo `release.yml` genera un borrador de release con los
@@ -110,6 +114,7 @@ crates/securiza-core/    Núcleo Rust independiente de la interfaz
   src/assess.rs          Puntuación y hallazgos
   src/upnp.rs            Reenvíos del router (UPnP IGD)
   src/threatintel.rs     Listas públicas de IP maliciosas: descarga, caché y búsqueda
+  src/malwarehash.rs     SHA-256 de ejecutables y consulta en MalwareBazaar, con caché
   src/elevation.rs       Ayudante elevado y ventana de seguridad
   src/firewall/          Adaptadores: windows.rs, linux.rs (ufw), macos.rs (ALF + pf)
 src-tauri/               App Tauri: comandos expuestos a la interfaz
@@ -124,8 +129,7 @@ tests/e2e/               Pruebas Playwright
 - Firma de código de los instaladores.
 - Comprobación opcional de exposición desde fuera (sondeo externo con consentimiento).
 - Bloqueo por programa y por IP remota en Linux (nftables + cgroups) y macOS.
-- Reputación: comprobar el hash de los ejecutables con conexiones en MalwareBazaar y avisar del software con
-  vulnerabilidades explotadas activamente (catálogo CISA KEV).
+- Avisar del software con vulnerabilidades explotadas activamente (catálogo CISA KEV).
 - Avisos en tiempo real cuando aparece un puerto nuevo en escucha.
 
 ## Licencia

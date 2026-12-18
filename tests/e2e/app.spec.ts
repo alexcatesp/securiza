@@ -121,6 +121,44 @@ test("reputación: desactivada por defecto, detecta y bloquea una IP maliciosa",
   await expect(page.getByTestId("threat-card")).toContainText("No sustituye a un antivirus");
 });
 
+test("MalwareBazaar: clave, detección de un programa y corte de red", async ({ page }) => {
+  await page.getByTestId("nav-connections").click();
+  await expect(page.getByTestId("mb-card")).toContainText("Necesita una clave gratuita");
+
+  // Una clave rechazada no se guarda y el diálogo sigue abierto.
+  await page.getByTestId("mb-setup").click();
+  await page.getByTestId("mb-key-input").fill("badkey0123456789abcdef");
+  await page.getByTestId("mb-key-save").click();
+  await expect(page.locator(".toast-error")).toContainText("abuse.ch no reconoce la clave");
+  await expect(page.getByTestId("mb-key-modal")).toBeVisible();
+
+  await page.getByTestId("mb-key-input").fill("demo0123456789abcdef0123456789");
+  await page.getByTestId("mb-key-input").press("Enter");
+  await expect(page.getByTestId("mb-key-modal")).toBeHidden();
+  await expect(page.getByTestId("mb-verdict")).toContainText("Un programa con actividad de red coincide con malware conocido");
+  await expect(page.getByTestId("mb-card")).toContainText("Malware: AgentTesla");
+  await expect(page.getByTestId("threat-badge")).toHaveText("1");
+  await expect(page.locator("[data-testid=conn-table] tbody tr").first()).toContainText("updater32.exe");
+  await expect(page.locator("[data-testid=conn-table] tbody tr").first().getByTestId("malware-chip")).toBeVisible();
+
+  await page.getByTestId("nav-dashboard").click();
+  await expect(page.getByTestId("findings")).toContainText("updater32.exe coincide con malware conocido en MalwareBazaar (AgentTesla)");
+
+  // Cortar la red del programa desde la tarjeta.
+  await page.getByTestId("nav-connections").click();
+  await page.getByTestId("mb-card").getByRole("button", { name: "Cortar app" }).click();
+  await page.getByTestId("confirm-ok").click();
+  await expect(page.getByTestId("mb-card").getByRole("button", { name: "Permitir app" })).toBeVisible();
+
+  // La clave se recuerda; al quitarla vuelve la explicación.
+  await page.reload();
+  await page.getByTestId("nav-connections").click();
+  await expect(page.getByTestId("mb-card")).toContainText("Malware: AgentTesla");
+  await page.getByTestId("mb-remove").click();
+  await expect(page.getByTestId("mb-card")).toContainText("Necesita una clave gratuita");
+  await expect(page.getByTestId("malware-chip")).toHaveCount(0);
+});
+
 test("cambio de idioma a inglés", async ({ page }) => {
   await page.getByTestId("lang-toggle").click();
   await expect(page.getByTestId("nav-dashboard")).toHaveText("Dashboard");
