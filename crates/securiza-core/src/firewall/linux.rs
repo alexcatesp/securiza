@@ -7,7 +7,7 @@ use super::unix_common::{self as uc, run};
 use crate::known_ports::HARDEN_BLOCK;
 use crate::model::{
     Action, ActionResult, BackupInfo, Capabilities, FirewallProfile, FirewallState, HardenLevel,
-    Protocol,
+    Protocol, SecurizaRule,
 };
 
 const UFW_CANDIDATES: &[&str] = &["/usr/sbin/ufw", "/sbin/ufw", "/usr/bin/ufw"];
@@ -148,7 +148,7 @@ fn restore(ufw: &str, id: &str) -> Result<(), String> {
     if enabled {
         run(ufw, &["--force", "enable"])?;
     }
-    let rules = serde_json::from_value(state["rules"].clone()).unwrap_or_default();
+    let rules: Vec<SecurizaRule> = serde_json::from_value(state["rules"].clone()).unwrap_or_default();
     uc::save_rules(&rules)?;
     let _ = std::fs::remove_file(uc::marker("shield"));
     std::fs::write(dir.join("restored"), chrono::Local::now().to_rfc3339()).map_err(|e| e.to_string())
